@@ -1,0 +1,79 @@
+rules_version = '2';
+
+// ─────────────────────────────────────────────────────────────
+// Reglas para FASE DE PRUEBA — HidroTaller ERP
+// Roles en users/{uid}.role: 'admin' | 'operations' | 'accounting'
+// ─────────────────────────────────────────────────────────────
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasProfile() { return exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function role() { return hasProfile() ? profile().role : ''; }
+    function isAdmin() { return signedIn() && role() == 'admin'; }
+    function isOps() { return signedIn() && role() == 'operations'; }
+    function isAcc() { return signedIn() && role() == 'accounting'; }
+    function staff() { return isAdmin() || isOps() || isAcc(); }
+
+    // Perfiles de usuario
+    match /users/{uid} {
+      allow read: if signedIn();
+      // FASE DE PRUEBA: cada usuario crea su propio perfil al registrarse.
+      // En producción, restrinja el rol inicial (p. ej. request.resource.data.role == 'operations').
+      allow create: if signedIn() && request.auth.uid == uid;
+      // El usuario puede editar su perfil sin cambiar su rol; el admin puede todo.
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid && request.resource.data.role == resource.data.role);
+      allow delete: if isAdmin();
+    }
+
+    // Clientes: todos leen; admin, operaciones y contabilidad editan
+    match /clients/{id} {
+      allow read: if staff();
+      allow create, update: if staff();
+      allow delete: if isAdmin() || isOps();
+    }
+
+    // Equipos y órdenes de trabajo: admin y operaciones
+    match /equipment/{id} {
+      allow read: if staff();
+      allow write: if isAdmin() || isOps();
+    }
+    match /workOrders/{id} {
+      allow read: if staff();
+      allow create, delete: if isAdmin() || isOps();
+      // Contabilidad marca las órdenes como "Facturado" al emitir/anular facturas
+      allow update: if isAdmin() || isOps() || isAcc();
+    }
+    match /counters/{id} {
+      allow read, write: if isAdmin() || isOps();
+    }
+
+    // Inventario: admin y operaciones; contabilidad descuenta en ventas de mostrador
+    match /inventory/{id} {
+      allow read: if staff();
+      allow create, delete: if isAdmin() || isOps();
+      allow update: if staff();
+    }
+
+    // Secuencias NCF: admin y contabilidad configuran; cualquier rol que facture avanza el número
+    match /ncfSequences/{id} {
+      allow read: if staff();
+      allow create, delete: if isAdmin() || isAcc();
+      allow update: if staff();
+    }
+
+    // Facturas
+    match /invoices/{id} {
+      allow read: if staff();
+      allow create, update: if staff();
+      allow delete: if isAdmin();
+    }
+
+    // Configuración de empresa
+    match /settings/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin() || isAcc();
+    }
+  }
+}
