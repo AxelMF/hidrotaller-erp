@@ -1,22 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Backend } from '../services/backend';
 import { demoBackend } from '../services/demoBackend';
-import { isFirebaseConfigured } from '../services/firebaseConfig';
+import { isSupabaseConfigured } from '../services/supabaseConfig';
 import type { Role, UserProfile } from '../types';
 import { nowISO } from '../utils/format';
 import { loadSeedData } from '../services/operations';
 
-type Mode = 'firebase' | 'demo';
+type Mode = 'supabase' | 'demo';
 
 interface AuthState {
   mode: Mode | null;
   profile: UserProfile | null;
   backend: Backend | null;
   loading: boolean;
-  firebaseAvailable: boolean;
+  cloudAvailable: boolean;
   loginDemo: (role: Role) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, displayName: string, role: Role) => Promise<void>;
   logout: () => Promise<void>;
   /** solo modo demo: cambiar de rol para probar permisos */
   switchDemoRole: (role: Role) => void;
@@ -24,8 +23,6 @@ interface AuthState {
 
 const AuthCtx = createContext<AuthState | null>(null);
 const SESSION_KEY = 'hidrotaller-session';
-/** Datos del registro en curso (evita carrera con onAuthStateChanged). */
-let pendingRegistration: { email: string; displayName: string; role: Role } | null = null;
 
 const DEMO_NAMES: Record<Role, string> = {
   admin: 'Técnico Principal (Dueño)',
@@ -43,8 +40,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [backend, setBackend] = useState<Backend | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Restaurar sesión demo o escuchar sesión de Firebase
+  /** Carga el perfil (rol) del usuario autenticado y abre la app. */
+  const enter = useCallback(async (userId: string) => {
+    const [{ getSupabase, toError }, { supabaseBackend }] = await Promise.all([import('../services/supabase'), import('../services/supabaseBackend')]);
+    const { data, error } = await getSupabase().from('profiles').select('*').eq('id', userId).maybeSingle();
+    if (error) throw toError(error);
+    if (!data || data.role === 'pending') {
+      await getSupabase().auth.signOut({ scope: 'local' });
+      throw new Error('Su usuario aún no tiene acceso. Pida al administrador que le asigne un rol.');
+    }
+    setProfile({ id: data.id, email: data.email, displayName: data.display_name, role: data.role as Role, createdAt: data.created_at });
+    setMode('supabase');
+    setBackend(supabaseBackend);
+  }, []);
+
+  // Restaurar sesión demo o sesión de Supabase
   useEffect(() => {
+    let cancelled = false;
     let unsub: (() => void) | undefined;
     const saved = localStorage.getItem(SESSION_KEY);
     if (saved) {
@@ -59,63 +71,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem(SESSION_KEY);
       }
     }
-    if (!isFirebaseConfigured || saved) {
+    if (!isSupabaseConfigured) {
       setLoading(false);
       return;
     }
     (async () => {
-      const [{ onAuthStateChanged }, { getFirebase }, { firebaseBackend }, { doc, getDoc, setDoc }] = await Promise.all([
-        import('firebase/auth'),
-        import('../services/firebase'),
-        import('../services/firebaseBackend'),
-        import('firebase/firestore'),
-      ]);
-      const { auth, db } = getFirebase();
-      unsub = onAuthStateChanged(auth, async (user) => {
-        try {
-          if (!user) {
-            setProfile(null);
-            setMode(null);
-            setBackend(null);
-            return;
-          }
-          const ref = doc(db, 'users', user.uid);
-          const snap = await getDoc(ref);
-          let p: UserProfile;
-          if (snap.exists()) {
-            p = { ...(snap.data() as Omit<UserProfile, 'id'>), id: user.uid };
-          } else {
-            // Registro nuevo → rol elegido. Usuario creado en consola sin perfil → administrador (fase de prueba).
-            const pending = pendingRegistration && pendingRegistration.email.toLowerCase() === (user.email ?? '').toLowerCase() ? pendingRegistration : null;
-            p = {
-              id: user.uid,
-              email: user.email ?? '',
-              displayName: pending?.displayName || user.displayName || user.email || 'Usuario',
-              role: pending?.role ?? 'admin',
-              createdAt: nowISO(),
-            };
-            pendingRegistration = null;
-            const { id: _omit, ...rest } = p;
-            void _omit;
-            await setDoc(ref, rest);
-          }
-          setProfile(p);
-          setMode('firebase');
-          setBackend(firebaseBackend);
-        } catch (e) {
-          console.error(e);
-          setProfile(null);
-        } finally {
-          setLoading(false);
-        }
+      const { getSupabase } = await import('../services/supabase');
+      if (cancelled) return;
+      const { auth } = getSupabase();
+      // Sesión cerrada en otra pestaña, revocada o vencida
+      const { data } = auth.onAuthStateChange((event) => {
+        if (event !== 'SIGNED_OUT' || localStorage.getItem(SESSION_KEY)) return;
+        setProfile(null);
+        setMode(null);
+        setBackend(null);
       });
-      if (!auth.currentUser) setLoading(false);
-    })().catch((e) => {
-      console.error(e);
-      setLoading(false);
-    });
-    return () => unsub?.();
-  }, []);
+      unsub = () => data.subscription.unsubscribe();
+      if (saved) return;
+      const { data: s } = await auth.getSession();
+      if (s.session && !cancelled) await enter(s.session.user.id);
+    })()
+      .catch((e) => console.error(e))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [enter]);
 
   const loginDemo = useCallback(async (role: Role) => {
     if (demoBackend.isEmpty()) await loadSeedData(demoBackend, null);
@@ -130,39 +114,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(demoProfile(role));
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const [{ signInWithEmailAndPassword }, { getFirebase }] = await Promise.all([import('firebase/auth'), import('../services/firebase')]);
-    setLoading(true);
-    try {
-      await signInWithEmailAndPassword(getFirebase().auth, email, password);
-    } catch (e) {
-      setLoading(false);
-      throw e;
-    }
-  }, []);
-
-  const register = useCallback(async (email: string, password: string, displayName: string, role: Role) => {
-    const [{ createUserWithEmailAndPassword, updateProfile }, { getFirebase }] = await Promise.all([
-      import('firebase/auth'),
-      import('../services/firebase'),
-    ]);
-    const { auth } = getFirebase();
-    setLoading(true);
-    pendingRegistration = { email, displayName, role };
-    try {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      await updateProfile(cred.user, { displayName });
-    } catch (e) {
-      pendingRegistration = null;
-      setLoading(false);
-      throw e;
-    }
-  }, []);
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const { getSupabase, toError } = await import('../services/supabase');
+      const { data, error } = await getSupabase().auth.signInWithPassword({ email, password });
+      if (error) throw error.code === 'invalid_credentials' ? new Error('Correo o contraseña incorrectos.') : toError(error);
+      await enter(data.user.id);
+    },
+    [enter],
+  );
 
   const logout = useCallback(async () => {
-    if (mode === 'firebase') {
-      const [{ signOut }, { getFirebase }] = await Promise.all([import('firebase/auth'), import('../services/firebase')]);
-      await signOut(getFirebase().auth);
+    if (mode === 'supabase') {
+      const { getSupabase } = await import('../services/supabase');
+      await getSupabase().auth.signOut({ scope: 'local' });
     }
     localStorage.removeItem(SESSION_KEY);
     setMode(null);
@@ -171,8 +136,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [mode]);
 
   const value = useMemo<AuthState>(
-    () => ({ mode, profile, backend, loading, firebaseAvailable: isFirebaseConfigured, loginDemo, login, register, logout, switchDemoRole }),
-    [mode, profile, backend, loading, loginDemo, login, register, logout, switchDemoRole],
+    () => ({ mode, profile, backend, loading, cloudAvailable: isSupabaseConfigured, loginDemo, login, logout, switchDemoRole }),
+    [mode, profile, backend, loading, loginDemo, login, logout, switchDemoRole],
   );
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

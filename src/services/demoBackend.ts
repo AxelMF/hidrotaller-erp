@@ -4,7 +4,7 @@ import { clean, type AtomicTx, type Backend, type SeedPayload } from './backend'
 /**
  * Motor de datos local (Modo Demo / Vista Previa).
  * Guarda todo en localStorage y emite cambios en tiempo real a los suscriptores,
- * imitando el comportamiento de onSnapshot de Firestore.
+ * igual que el tiempo real de Supabase.
  */
 const STORAGE_KEY = 'hidrotaller-demo-db-v1';
 

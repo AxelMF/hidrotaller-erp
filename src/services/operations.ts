@@ -99,7 +99,7 @@ function qtyByItem(parts: PartUsed[]): Map<string, number> {
 export async function uploadPendingPhotos(b: Backend, orderId: string, photos: Photo[]): Promise<Photo[]> {
   const out: Photo[] = [];
   for (const p of photos) {
-    if (p.url.startsWith('data:') && b.mode === 'firebase') {
+    if (p.url.startsWith('data:') && b.mode !== 'demo') {
       const up = await b.uploadImage(`workOrders/${orderId}/${p.id}.jpg`, p.url);
       out.push({ ...p, url: up.url, path: up.path });
     } else out.push(p);

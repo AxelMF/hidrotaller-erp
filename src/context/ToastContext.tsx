@@ -44,9 +44,6 @@ export const useToast = () => useContext(ToastCtx);
 
 export function errorMessage(e: unknown): string {
   if (e instanceof Error) {
-    if (e.message.includes('permission-denied') || e.message.includes('Missing or insufficient permissions')) {
-      return 'Permiso denegado por las reglas de Firestore para su rol.';
-    }
     return e.message;
   }
   return String(e);

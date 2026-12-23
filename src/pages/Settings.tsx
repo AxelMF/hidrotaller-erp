@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Database, ImagePlus, Settings as SettingsIcon, Trash2, Users } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
@@ -8,7 +8,7 @@ import { can } from '../config/permissions';
 import { loadSeedData, saveSettings, saveUserProfile } from '../services/operations';
 import { ROLE_LABELS, type CompanySettings, type Role } from '../types';
 import { compressImage } from '../utils/image';
-import { isFirebaseConfigured } from '../services/firebaseConfig';
+import { isSupabaseConfigured } from '../services/supabaseConfig';
 
 const DEFAULT: CompanySettings = {
   id: 'company',
@@ -23,6 +23,8 @@ const DEFAULT: CompanySettings = {
   reportFooter: '',
 };
 
+const NEW_USER = { displayName: '', email: '', password: '', role: 'operations' as Role };
+
 export default function SettingsPage() {
   const { settings, users, backend } = useData();
   const { profile, mode } = useAuth();
@@ -30,6 +32,7 @@ export default function SettingsPage() {
   const role = profile?.role;
   const [s, setS] = useState<CompanySettings>(settings ?? DEFAULT);
   const [busy, setBusy] = useState(false);
+  const [nu, setNu] = useState(NEW_USER);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -41,12 +44,7 @@ export default function SettingsPage() {
     try {
       // PNG para conservar transparencia; versión pequeña embebida para los PDF
       const dataUrl = await compressImage(file, 360, 0.9, 'image/png');
-      let logoUrl = '';
-      if (backend.mode === 'firebase') {
-        const up = await backend.uploadImage(`company/logo.png`, dataUrl);
-        logoUrl = up.url;
-      }
-      setS((p) => ({ ...p, logoDataUrl: dataUrl, logoUrl }));
+      setS((p) => ({ ...p, logoDataUrl: dataUrl, logoUrl: '' }));
       toast('Logo cargado. Pulse "Guardar" para conservarlo.', 'info');
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -66,14 +64,31 @@ export default function SettingsPage() {
   }
 
   async function seed() {
-    const where = mode === 'demo' ? 'este navegador (Modo Demo)' : 'Firestore (proyecto real)';
-    if (!confirm(`¿Cargar / resetear los datos de prueba en ${where}?\n\nSe BORRARÁN y reemplazarán: clientes, equipos, órdenes, facturas, secuencias NCF, inventario y configuración.`)) return;
+    const what = 'Se BORRARÁN y reemplazarán: clientes, equipos, órdenes, facturas, secuencias NCF, inventario y configuración.';
+    if (mode === 'demo') {
+      if (!confirm(`¿Cargar / resetear los datos de prueba en este navegador (Modo Demo)?\n\n${what}`)) return;
+    } else if (prompt(`ATENCIÓN: base de datos REAL, compartida por todos los usuarios.\n\n${what}\n\nNo se puede deshacer. Escriba BORRAR para continuar:`) !== 'BORRAR') return;
     setBusy(true);
     try {
-      await loadSeedData(backend, mode === 'firebase' ? profile : null);
+      await loadSeedData(backend, null);
       toast('Datos de prueba cargados');
     } catch (e) {
       toast(errorMessage(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addUser(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const { createUser } = await import('../services/supabase');
+      await createUser(nu);
+      toast(`Usuario ${nu.email} creado`);
+      setNu(NEW_USER);
+    } catch (err) {
+      toast(errorMessage(err), 'error');
     } finally {
       setBusy(false);
     }
@@ -130,7 +145,7 @@ export default function SettingsPage() {
       {can(role, 'manageUsers') && (
         <Card title={<span className="flex items-center gap-2"><Users className="h-4 w-4" /> Usuarios y roles</span>}>
           {mode === 'demo' ? (
-            <p className="text-sm text-slate-600">En Modo Demo puede cambiar de rol desde el menú lateral ("Ver como"). Con Firebase configurado, aquí se administran los usuarios registrados.</p>
+            <p className="text-sm text-slate-600">En Modo Demo puede cambiar de rol desde el menú lateral ("Ver como"). Al iniciar sesión con Supabase, aquí se crean y administran los usuarios.</p>
           ) : users.length === 0 ? (
             <p className="text-sm text-slate-500">No hay usuarios registrados.</p>
           ) : (
@@ -144,6 +159,7 @@ export default function SettingsPage() {
                       <td>{u.email}</td>
                       <td>
                         <select className="input min-h-[36px] py-1" value={u.role} onChange={(e) => changeRole(u.id, e.target.value as Role)}>
+                          <option value="pending">Sin acceso</option>
                           {Object.entries(ROLE_LABELS).map(([r, l]) => <option key={r} value={r}>{l}</option>)}
                         </select>
                       </td>
@@ -153,19 +169,31 @@ export default function SettingsPage() {
               </table>
             </div>
           )}
-          <p className="mt-3 text-xs text-slate-500">Para agregar un usuario: créelo en la pantalla de inicio ("Crear usuario") o en Firebase Console → Authentication. Luego asigne su rol aquí.</p>
+          {mode === 'supabase' && (
+            <form onSubmit={addUser} className="mt-4 grid gap-3 border-t border-slate-200 pt-4 md:grid-cols-4">
+              <Field label="Nombre"><input className="input" value={nu.displayName} onChange={(e) => setNu({ ...nu, displayName: e.target.value })} required /></Field>
+              <Field label="Correo"><input className="input" type="email" autoComplete="off" value={nu.email} onChange={(e) => setNu({ ...nu, email: e.target.value })} required /></Field>
+              <Field label="Contraseña" hint="Mínimo 8 caracteres"><input className="input" type="password" autoComplete="new-password" minLength={8} value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} required /></Field>
+              <Field label="Rol">
+                <select className="input" value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value as Role })}>
+                  {Object.entries(ROLE_LABELS).map(([r, l]) => <option key={r} value={r}>{l}</option>)}
+                </select>
+              </Field>
+              <div className="flex justify-end md:col-span-4"><button className="btn-primary" disabled={busy}>Crear usuario</button></div>
+            </form>
+          )}
         </Card>
       )}
 
       {(can(role, 'seedData') || mode === 'demo') && (
         <Card title={<span className="flex items-center gap-2"><Database className="h-4 w-4" /> Datos de prueba</span>}>
           <p className="text-sm text-slate-600">
-            Motor de datos actual: <Badge color={mode === 'firebase' ? 'green' : 'yellow'}>{mode === 'firebase' ? 'Firebase (Firestore + Storage)' : 'Modo Demo (localStorage)'}</Badge>
-            {!isFirebaseConfigured && <span className="ml-2 text-xs">Firebase no configurado: defina VITE_FIREBASE_* para conectar.</span>}
+            Motor de datos actual: <Badge color={mode === 'supabase' ? 'green' : 'yellow'}>{mode === 'supabase' ? 'Supabase (base de datos real)' : 'Modo Demo (localStorage)'}</Badge>
+            {!isSupabaseConfigured && <span className="ml-2 text-xs">Supabase no configurado: defina VITE_SUPABASE_* para conectar.</span>}
           </p>
-          <p className="mt-2 text-sm text-slate-600">Crea las colecciones <code>clients, equipment, workOrders, ncfSequences, invoices, inventory, settings, counters</code> con clientes dominicanos, camiones Altec/Terex/Socage, montacargas, facturas B01/B02/B14/B15 y alertas de 250 h / 500 h.</p>
+          <p className="mt-2 text-sm text-slate-600">Reemplaza todos los datos por ejemplos: clientes dominicanos, camiones Altec/Terex/Socage, montacargas, facturas B01/B02/B14/B15 y alertas de 250 h / 500 h.</p>
           <button className="btn-dark mt-3" onClick={seed} disabled={busy}>
-            <Database className="h-4 w-4" /> Cargar / Resetear datos de prueba {mode === 'firebase' ? 'en Firestore' : ''}
+            <Database className="h-4 w-4" /> Cargar / Resetear datos de prueba {mode === 'supabase' ? 'en Supabase' : ''}
           </button>
         </Card>
       )}

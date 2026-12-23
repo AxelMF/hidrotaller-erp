@@ -5,7 +5,7 @@ clientes, flota (Altec, Terex, Socage, montacargas…), mantenimiento preventivo
 órdenes de trabajo con fotos e **informe técnico PDF**, facturación fiscal **NCF (DGII)** con ITBIS 18 %,
 cuentas por cobrar con **recordatorios por WhatsApp**, inventario y **reporte 607 en Excel**.
 
-**Stack:** React 18 · Vite · TypeScript · Tailwind CSS · Lucide · React Router · Firebase (Auth, Firestore, Storage) · jsPDF + jspdf-autotable · SheetJS (xlsx).
+**Stack:** React 18 · Vite · TypeScript · Tailwind CSS · Lucide · React Router · Supabase (Postgres, Auth, Storage, Realtime) · jsPDF + jspdf-autotable · SheetJS (xlsx).
 
 ---
 
@@ -21,59 +21,44 @@ Se cargan datos de prueba automáticamente (6 clientes, 10 equipos, 11 órdenes,
 Todo se guarda en `localStorage` del navegador. Puede cambiar de rol en el menú lateral (**"Ver como"**) y
 resetear los datos desde la pantalla de inicio o en **Configuración → Datos de prueba**.
 
-> Si las variables `VITE_FIREBASE_*` no están definidas, la app funciona solo en Modo Demo.
-> Cuando existen, aparece además el inicio de sesión con Firebase.
+> Si las variables `VITE_SUPABASE_*` no están definidas, la app funciona solo en Modo Demo.
+> Cuando existen, aparece además el inicio de sesión.
 
 ---
 
-## 2. Conectar Firebase
+## 2. Supabase (base de datos real)
 
-1. Cree un proyecto en <https://console.firebase.google.com>.
-2. **Authentication → Método de acceso →** habilite **Correo electrónico/contraseña**.
-3. **Firestore Database →** Crear base de datos (modo producción, región `us-east1` o la más cercana).
-4. **Storage →** Comenzar (plan Blaze requerido para buckets nuevos; el uso de prueba entra en la cuota gratuita).
-5. **Configuración del proyecto → Tus apps → Web (`</>`)**: registre la app y copie el objeto `firebaseConfig`.
-6. Copie `.env.example` a `.env.local` y complete:
+El proyecto usa **Supabase**: Postgres, Auth, Storage y tiempo real. Proyecto actual: `hidrotaller-erp` (us-east-1).
 
-   ```env
-   VITE_FIREBASE_API_KEY=AIza...
-   VITE_FIREBASE_AUTH_DOMAIN=su-proyecto.firebaseapp.com
-   VITE_FIREBASE_PROJECT_ID=su-proyecto
-   VITE_FIREBASE_STORAGE_BUCKET=su-proyecto.firebasestorage.app
-   VITE_FIREBASE_MESSAGING_SENDER_ID=123456789
-   VITE_FIREBASE_APP_ID=1:123456789:web:abc123
+- `supabase/migrations/` → tablas, permisos por rol (RLS), transacciones, bucket privado `fotos`.
+- `supabase/functions/create-user/` → crea usuarios con rol; solo responde a un administrador.
+
+Variables (`.env.local`, ver `.env.example`):
+
+```env
+VITE_SUPABASE_URL=https://<ref>.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+```
+
+La clave publicable puede estar en el navegador: los permisos los aplica la base de datos.
+**Nunca** use la *secret key* / `service_role` en la app.
+
+### Primer administrador
+1. Supabase → **Authentication → Users → Add user → Create new user**, marque **Auto Confirm User**.
+2. **SQL Editor** (con su correo):
+
+   ```sql
+   update public.profiles set role = 'admin' where email = 'correo@empresa.do';
    ```
 
-7. Publique las reglas (desde la consola copiando el contenido, o con la CLI):
+Los demás usuarios se crean en la app: **Configuración → Usuarios y roles**. Quien se registre por otra vía queda
+como `pending` y no ve ningún dato hasta que un administrador le asigne rol.
 
-   ```bash
-   npm install -g firebase-tools
-   firebase login
-   firebase use --add          # seleccione su proyecto
-   firebase deploy --only firestore:rules,storage
-   ```
-
-   - `firestore.rules` → permisos por rol (`admin`, `operations`, `accounting`).
-   - `storage.rules` → fotos de órdenes (`workOrders/{id}/…`) y logo (`company/…`), máx. 5 MB, solo imágenes.
-
-8. **CORS de Storage** (necesario para incrustar las fotos en el PDF del informe técnico).
-   Edite `storage-cors.json` con su dominio de Cloudflare Pages y ejecute (Google Cloud SDK):
-
-   ```bash
-   gsutil cors set storage-cors.json gs://su-proyecto.firebasestorage.app
-   ```
-
-   Si no se configura, el PDF se genera igual pero omite las fotos.
-
-9. `npm run dev` → **Crear usuario** (elija rol) → entre. Si el usuario se creó desde la consola de Firebase
-   y no tiene perfil, en su primer ingreso se crea como **admin** (fase de prueba).
-10. Como admin, en el **Inicio** (base vacía) o en **Configuración → Datos de prueba**, pulse
-    **"Cargar / Resetear datos de prueba en Firestore"**: crea las colecciones `clients`, `equipment`,
-    `workOrders`, `ncfSequences`, `invoices`, `inventory`, `settings`, `counters` (y su perfil en `users`).
+### Crear otro proyecto desde cero
+Ejecute el SQL de `supabase/migrations/` en el SQL Editor y despliegue la función `create-user`.
 
 ### Asignar roles
-**Configuración → Usuarios y roles** (solo admin). Los otros usuarios se registran desde la pantalla de inicio
-o se crean en *Authentication* y se les asigna el rol aquí.
+**Configuración → Usuarios y roles** (solo admin). "Sin acceso" bloquea a un usuario sin borrarlo.
 
 | Rol | Acceso |
 |---|---|
@@ -100,12 +85,10 @@ o se crean en *Authentication* y se les asigna el rol aquí.
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
    - **Root directory:** `/` (o la subcarpeta si el repo contiene más proyectos)
-4. **Settings → Environment variables** (Production y Preview): agregue las seis variables `VITE_FIREBASE_*`
+4. **Settings → Environment variables** (Production y Preview): agregue las dos variables `VITE_SUPABASE_*`
    y `NODE_VERSION=20`. Las variables `VITE_*` se incrustan en tiempo de compilación: tras cambiarlas, haga
    **Retry deployment**.
-5. Firebase Console → **Authentication → Configuración → Dominios autorizados**: agregue
-   `su-proyecto.pages.dev` (y su dominio personalizado).
-6. `public/_redirects` (`/* /index.html 200`) evita errores 404 al recargar rutas como `/facturas/123`.
+5. `public/_redirects` (`/* /index.html 200`) evita errores 404 al recargar rutas como `/facturas/123`.
 
 Cada `git push` a `main` vuelve a desplegar automáticamente.
 
@@ -131,40 +114,42 @@ Cada `git push` a `main` vuelve a desplegar automáticamente.
 src/
   components/        Layout (sidebar + barra inferior), UI base, formularios y modales
   config/            Navegación y permisos por rol
-  context/           AuthContext (Firebase / Demo), DataContext (tiempo real), Toasts
+  context/           AuthContext (Supabase / Demo), DataContext (tiempo real), Toasts
   data/seed.ts       Datos de prueba (fechas relativas a hoy)
   pages/             Un archivo por pantalla
   services/
-    firebase.ts         Inicialización con variables VITE_FIREBASE_*
+    supabase.ts         Cliente y mensajes de error
     backend.ts          Interfaz común del motor de datos (incluye transacciones)
-    firebaseBackend.ts  Firestore + Storage
+    supabaseBackend.ts  Postgres + Storage + tiempo real
     demoBackend.ts      localStorage (Modo Demo)
     operations.ts       Lógica de negocio (stock, NCF, pagos, lecturas)
   types/             Modelos: Client → Equipment → WorkOrder → Invoice / NcfSequence, InventoryItem
   utils/             pdfGenerator, excel, whatsapp, maintenance, invoice, format, image
-firestore.rules · storage.rules · storage-cors.json · firebase.json · public/_redirects
+supabase/migrations · supabase/functions/create-user · public/_redirects
 ```
 
-### Modelo de datos (Firestore)
+### Modelo de datos
+
+En la base los nombres van en `snake_case` (`workOrders` → `work_orders`, `users` → `profiles`).
 
 | Colección | Relación / campos clave |
 |---|---|
 | `users/{uid}` | `email, displayName, role` |
 | `clients` | `name, rncOrCedula, phone, email, address, creditDays, ncfTypeDefault` |
 | `equipment` | `clientId → clients`, `brand, model, year, plateOrSerial, currentKm, currentHours, maintenanceRules[], readingHistory[]` |
-| `workOrders` | `clientId, equipmentId`, `orderNumber, status, recordedKm/Hours, findings, urgencyLevel, partsUsed[] (inventoryId), photos[] (URLs Storage), invoiceId` |
+| `workOrders` | `clientId, equipmentId`, `orderNumber, status, recordedKm/Hours, findings, urgencyLevel, partsUsed[] (inventoryId), photos[] (rutas en Storage), invoiceId` |
 | `ncfSequences` | `type, prefix, startNumber, endNumber, currentNumber, expirationDate, active` |
 | `invoices` | `clientId, sequenceId, workOrderIds[]`, `ncf, items[], subtotal, itbis, total, amountPaid, balance, payments[], status` |
 | `inventory` | `sku, name, category, compatibleBrands[], stock, minStock, cost, price` |
-| `settings/company` | datos fiscales, logo (dataURL para PDF + URL Storage), tasa ITBIS |
+| `settings/company` | datos fiscales, logo (dataURL), tasa ITBIS |
 | `counters/workOrders` | consecutivo de órdenes |
 
 ---
 
 ## 6. Notas de la fase de prueba
 
-- Las reglas permiten que un usuario nuevo elija su rol al registrarse. Antes de producción, restrinja el
-  `create` de `users/{uid}` a un rol básico y deje la asignación de roles solo al admin.
+- Plan gratis de Supabase: el proyecto se pausa tras un período sin uso y no incluye respaldos automáticos.
+  Para uso real con clientes conviene el plan Pro.
 - El reporte 607 sigue la estructura de columnas de la herramienta de la DGII; valide con su contador y
   con la versión vigente de la herramienta antes de enviarlo.
 - El Modo Demo guarda fotos comprimidas en `localStorage` (≈5 MB). Si se llena, resetee los datos demo.

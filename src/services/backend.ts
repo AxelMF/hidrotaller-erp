@@ -2,7 +2,7 @@ import type { CollectionName, DocOf, NewDoc } from '../types';
 
 /**
  * Transacción atómica independiente del motor de datos.
- * Regla (igual que Firestore): primero todas las lecturas (get), luego las escrituras.
+ * Regla: primero todas las lecturas (get), luego las escrituras.
  */
 export interface AtomicTx {
   get<K extends CollectionName>(col: K, id: string): Promise<DocOf<K> | null>;
@@ -14,7 +14,7 @@ export interface AtomicTx {
 export type SeedPayload = { [K in CollectionName]?: DocOf<K>[] };
 
 export interface Backend {
-  readonly mode: 'firebase' | 'demo';
+  readonly mode: 'supabase' | 'demo';
   subscribe<K extends CollectionName>(col: K, cb: (docs: DocOf<K>[]) => void, onError?: (e: Error) => void): () => void;
   newId(col: CollectionName): string;
   set<K extends CollectionName>(col: K, id: string, data: NewDoc<K>): Promise<void>;
@@ -28,7 +28,7 @@ export interface Backend {
   replaceCollections(payload: SeedPayload): Promise<void>;
 }
 
-/** Elimina `undefined` (Firestore no los acepta) y clona profundamente. */
+/** Elimina `undefined` y clona profundamente. */
 export function clean<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
