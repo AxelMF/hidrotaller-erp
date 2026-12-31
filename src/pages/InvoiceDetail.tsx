@@ -20,7 +20,7 @@ export default function InvoiceDetailPage() {
   const nav = useNavigate();
   const toast = useToast();
   const { profile } = useAuth();
-  const { invoices, quotes, clientById, workOrders, settings, backend, by } = useData();
+  const { invoices, quotes, clientById, equipmentById, ncfSequences, workOrders, settings, backend, by } = useData();
   const [payOpen, setPayOpen] = useState(false);
 
   const inv = invoices.find((i) => i.id === id);
@@ -30,6 +30,7 @@ export default function InvoiceDetailPage() {
   const orders = workOrders.filter((w) => inv.workOrderIds.includes(w.id));
 
   const quote = quotes.find((q) => q.id === inv.quoteId);
+  const ficha = quote?.ficha || [...new Set(orders.map((o) => equipmentById.get(o.equipmentId)?.ficha).filter(Boolean))].join(', ');
 
   async function removePayment(pid: string) {
     if (!inv || !confirm('¿Eliminar este pago?')) return;
@@ -68,7 +69,7 @@ export default function InvoiceDetailPage() {
         }
         actions={
           <>
-            <button className="btn-primary" onClick={() => generateInvoicePdf(inv, client, settings).catch((e) => toast(errorMessage(e), 'error'))}>
+            <button className="btn-primary" onClick={() => generateInvoicePdf(inv, client, settings, { ncfExpires: ncfSequences.find((s) => s.id === inv.sequenceId)?.expirationDate, ficha }).catch((e) => toast(errorMessage(e), 'error'))}>
               <FileDown className="h-4 w-4" /> Descargar PDF
             </button>
             {client?.phone && st !== 'Pagada' && st !== 'Anulada' && (

@@ -35,11 +35,17 @@ export function quoteTotals(items: QuoteItem[], discountPct: number, rate: numbe
   return { subtotal, discount: round2(subtotal - net.subtotal), itbis: net.itbis, total: net.total };
 }
 
+/** Recorta sin partir palabras. */
+function shorten(s: string, max: number): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length <= max ? t : `${t.slice(0, max).replace(/\s\S*$/, '')}…`;
+}
+
 export function itemsFromWorkOrder(w: WorkOrder): InvoiceItem[] {
   return [
     ...w.partsUsed.map((p) => ({ description: `${p.name} (${p.sku})`, quantity: p.quantity, unitPrice: p.unitPrice, taxable: true, inventoryId: p.inventoryId, workOrderId: w.id })),
     ...(w.laborCost > 0
-      ? [{ description: `Mano de obra ${w.orderNumber}: ${w.workDescription.slice(0, 80)}`, quantity: 1, unitPrice: w.laborCost, taxable: true, inventoryId: null, workOrderId: w.id }]
+      ? [{ description: `Mano de obra ${w.orderNumber}: ${shorten(w.workDescription, 200)}`, quantity: 1, unitPrice: w.laborCost, taxable: true, inventoryId: null, workOrderId: w.id }]
       : []),
   ];
 }

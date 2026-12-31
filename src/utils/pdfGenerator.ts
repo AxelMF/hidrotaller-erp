@@ -1,10 +1,8 @@
 import type { jsPDF as JsPDFType } from 'jspdf';
-import type { Client, CompanySettings, Equipment, Invoice, Quote, WorkOrder } from '../types';
+import type { Client, CompanySettings, Equipment, Invoice, NcfType, Quote, WorkOrder } from '../types';
 import { BRAND } from '../config/brand';
-import { NCF_LABELS } from '../types';
-import { fmtDate, money, num, safeFileName } from './format';
+import { fmtDate, money, num, round2, safeFileName } from './format';
 import { imageSize, urlToDataUrl } from './image';
-import { invoiceStatus } from './invoice';
 import { ruleStatus } from './maintenance';
 
 const NAVY: [number, number, number] = [15, 23, 42];
@@ -289,98 +287,7 @@ export async function generateWorkOrderPdf(wo: WorkOrder, client: Client | undef
   doc.save(`Informe_${wo.orderNumber}_${safeFileName(client?.name ?? '', 30)}.pdf`);
 }
 
-// ─────────────────────────── Factura ───────────────────────────
-export async function generateInvoicePdf(inv: Invoice, client: Client | undefined, company: CompanySettings | null) {
-  const { jsPDF, autoTable } = await libs();
-  const doc = new jsPDF({ unit: 'mm', format: 'letter' });
-  const W = doc.internal.pageSize.getWidth();
-  const status = invoiceStatus(inv);
-  await header(doc, company, inv.ncfType === 'B02' ? 'FACTURA DE CONSUMO' : 'FACTURA DE CRÉDITO FISCAL', `NCF: ${inv.ncf}`);
-
-  let y = 42;
-  autoTable(doc, {
-    startY: y,
-    body: [
-      [{ content: 'FACTURAR A', styles: { fontStyle: 'bold', textColor: STEEL } }, { content: 'DATOS DEL COMPROBANTE', styles: { fontStyle: 'bold', textColor: STEEL } }],
-      [
-        `${inv.clientName}\nRNC/Cédula: ${inv.clientRnc || '—'}\n${client?.address ?? ''}\n${client?.phone ?? ''} ${client?.email ? '· ' + client.email : ''}`,
-        `Tipo: ${NCF_LABELS[inv.ncfType]}\nNCF: ${inv.ncf}\nFecha de emisión: ${fmtDate(inv.issueDate)}\nVencimiento: ${fmtDate(inv.dueDate)} (${inv.creditDays === 0 ? 'Contado' : inv.creditDays + ' días'})`,
-      ],
-    ],
-    theme: 'plain',
-    margin: { left: 12, right: 12 },
-    styles: { fontSize: 9, cellPadding: 2, textColor: [30, 41, 59] },
-  });
-  y = lastY(doc) + 4;
-
-  autoTable(doc, {
-    startY: y,
-    head: [['#', 'Descripción', 'Cant.', 'Precio unit.', 'ITBIS', 'Importe']],
-    body: inv.items.map((it, i) => [String(i + 1), it.description, num(it.quantity), money(it.unitPrice), it.taxable ? '18%' : 'Exento', money(it.quantity * it.unitPrice)]),
-    margin: { left: 12, right: 12 },
-    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8.5 },
-    styles: { fontSize: 8.5 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: { 0: { cellWidth: 8 }, 2: { halign: 'right', cellWidth: 16 }, 3: { halign: 'right', cellWidth: 28 }, 4: { halign: 'center', cellWidth: 16 }, 5: { halign: 'right', cellWidth: 30 } },
-  });
-  y = lastY(doc) + 4;
-
-  const totals: [string, string][] = [
-    ['Subtotal', money(inv.subtotal)],
-    ['ITBIS (18%)', money(inv.itbis)],
-    ['TOTAL', money(inv.total)],
-    ['Pagado', money(inv.amountPaid)],
-    ['Saldo pendiente', money(inv.balance)],
-  ];
-  autoTable(doc, {
-    startY: y,
-    body: totals,
-    theme: 'plain',
-    margin: { left: W - 12 - 80, right: 12 },
-    tableWidth: 80,
-    styles: { fontSize: 9.5, cellPadding: 1.6 },
-    columnStyles: { 0: { fontStyle: 'bold', textColor: STEEL }, 1: { halign: 'right', fontStyle: 'bold' } },
-    didParseCell: (data: { row: { index: number }; cell: { styles: Record<string, unknown> } }) => {
-      if (data.row.index === 2) {
-        data.cell.styles.fillColor = NAVY;
-        data.cell.styles.textColor = AMBER;
-        data.cell.styles.fontSize = 11;
-      }
-    },
-  });
-  const afterTotals = lastY(doc);
-
-  // Sello de estado
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  const stColor: Record<string, [number, number, number]> = { Pagada: [16, 185, 129], Vencida: [220, 38, 38], Anulada: [100, 116, 139], Parcial: [245, 158, 11], Pendiente: [14, 116, 144] };
-  doc.setTextColor(...(stColor[status] ?? STEEL));
-  doc.text(status.toUpperCase(), 14, y + 10);
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...STEEL);
-  if (inv.workOrderIds.length) doc.text(`Órdenes de trabajo incluidas: ${inv.workOrderIds.length}`, 14, y + 16);
-  if (inv.notes) doc.text(doc.splitTextToSize(`Notas: ${inv.notes}`, W - 120) as string[], 14, y + 22);
-
-  y = afterTotals + 8;
-  if (inv.payments.length) {
-    y = sectionTitle(doc, y, 'Pagos recibidos');
-    autoTable(doc, {
-      startY: y,
-      head: [['Fecha', 'Método', 'Referencia', 'Monto']],
-      body: inv.payments.map((p) => [fmtDate(p.date), p.method, p.reference || '—', money(p.amount)]),
-      margin: { left: 12, right: 12 },
-      headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8.5 },
-      styles: { fontSize: 8.5 },
-      columnStyles: { 3: { halign: 'right' } },
-    });
-  }
-
-  footer(doc, company);
-  doc.save(`Factura_${inv.ncf}.pdf`);
-}
-
-// ─────────────────────────── Cotización (formato H&M) ───────────────────────────
+// ─────────────────────────── Cotización y factura (formato H&M) ───────────────────────────
 const Q_BLUE: [number, number, number] = [33, 92, 152];
 const Q_TITLE: [number, number, number] = [0, 32, 96];
 const Q_LIGHT: [number, number, number] = [218, 233, 248];
@@ -389,7 +296,30 @@ const BLACK: [number, number, number] = [0, 0, 0];
 
 const dmy = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 
-export async function buildQuotePdf(q: Quote, company: CompanySettings | null): Promise<JsPDFType> {
+interface CommercialDoc {
+  title: string;
+  /** cuadro superior derecho */
+  box: [string, string][];
+  /** debajo de los datos de la empresa; la primera línea va en negrita */
+  fiscal: string[];
+  client: string[];
+  items: { code: string; description: string; quantity: number; unitPrice: number }[];
+  subtotal: number;
+  discountPct: string;
+  discount: number;
+  itbisPct: string;
+  itbis: number;
+  total: number;
+  ficha: string;
+  notes: string;
+  /** filas bajo el total */
+  after: [string, number][];
+  showBanks: boolean;
+  footer?: string;
+  stamp?: string;
+}
+
+async function commercialPdf(q: CommercialDoc, company: CompanySettings | null): Promise<JsPDFType> {
   const { jsPDF, autoTable } = await libs();
   const doc = new jsPDF({ unit: 'mm', format: 'letter' });
   const H = doc.internal.pageSize.getHeight();
@@ -422,7 +352,10 @@ export async function buildQuotePdf(q: Quote, company: CompanySettings | null): 
       /* logo inválido: se omite */
     }
   }
-  text('COTIZACIÓN', 63, 33, { bold: true, size: 26, color: Q_TITLE });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(26);
+  const titleSize = Math.min(26, (26 * (E - 63)) / doc.getTextWidth(q.title));
+  text(q.title, 63, 33, { bold: true, size: titleSize, color: Q_TITLE });
 
   // Empresa
   let y = 49;
@@ -430,22 +363,21 @@ export async function buildQuotePdf(q: Quote, company: CompanySettings | null): 
     if (line) y += STEP * text(line, D, y, { maxWidth: 90 });
   }
   y += STEP;
-  text('NCF: N/A', D, y, { bold: true });
-  text(`Fecha de vencimiento: ${dmy(q.validUntil)}`, D, y + STEP);
-  const leftEnd = y + STEP;
+  q.fiscal.forEach((line, i) => text(line, D, y + i * STEP, { bold: i === 0 }));
+  const leftEnd = y + (q.fiscal.length - 1) * STEP;
 
   // Número, fecha y cliente
-  bar(R, 45.8, 18, STEP * 2, Q_BLUE);
-  text('Cotización N°', R + 0.6, 48.7, { color: [255, 255, 255], size: 7.8 });
-  text('Fecha', R + 0.6, 48.7 + STEP, { color: [255, 255, 255], size: 7.8 });
-  text(q.quoteNumber, 175, 48.7, { align: 'right' });
-  text(dmy(q.issueDate), 175, 48.7 + STEP, { align: 'right' });
+  bar(R, 45.8, 18, STEP * q.box.length, Q_BLUE);
+  q.box.forEach(([label, value], i) => {
+    text(label, R + 0.6, 48.7 + i * STEP, { color: [255, 255, 255], size: 7.8 });
+    text(value, 175, 48.7 + i * STEP, { align: 'right' });
+  });
   bar(R, 57.6, E - R, STEP, Q_BLUE);
   text('DATOS DEL CLIENTE', R + 0.6, 60.4, { bold: true, color: [255, 255, 255], size: 8 });
   let ry = 64.6;
-  ry += STEP * text(q.clientName, R + 0.6, ry, { bold: true, maxWidth: E - R - 1 });
-  if (q.clientRnc) ry += STEP * text(q.clientRnc, R + 0.6, ry);
-  if (q.clientAddress) ry += STEP * text(q.clientAddress, R + 0.6, ry, { maxWidth: E - R - 1 });
+  q.client.forEach((line, i) => {
+    if (line) ry += STEP * text(line, R + 0.6, ry, { bold: i === 0, maxWidth: E - R - 1 });
+  });
 
   // Renglones
   autoTable(doc, {
@@ -464,17 +396,16 @@ export async function buildQuotePdf(q: Quote, company: CompanySettings | null): 
   });
 
   // Totales, ficha y nota (posición fija del modelo; si no cabe, otra página)
-  const banks = (company?.bankAccounts ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
-  const pct = `${Math.round(q.itbisRate * 10000) / 100}%`;
+  const banks = q.showBanks ? (company?.bankAccounts ?? '').split('\n').map((s) => s.trim()).filter(Boolean) : [];
   const rows: [string, string, string, boolean][] = [
     ['SUB TOTAL', '', money(q.subtotal), false],
-    ['DESC', `${q.discountPct}%`, money(q.discount), false],
+    ['DESC', q.discountPct, money(q.discount), false],
     ['SUB TOTAL', '', money(q.subtotal - q.discount), true],
-    ['ITBIS', pct, money(q.itbis), true],
+    ['ITBIS', q.itbisPct, money(q.itbis), true],
   ];
   const noteLines = doc.splitTextToSize(q.notes, R - D - 3) as string[];
   const boxH = Math.max(STEP * 6, STEP * 3 + noteLines.length * 3.6 + 2);
-  const needed = boxH + (q.amountPaid > 0 ? STEP * 2 : 0) + 6 + banks.length * STEP;
+  const needed = boxH + q.after.length * STEP + 6 + banks.length * STEP;
   let ty = Math.max(162, lastY(doc) + 6);
   if (ty + needed > H - 10) {
     if (lastY(doc) + 6 + needed <= H - 10) ty = H - 10 - needed;
@@ -504,12 +435,10 @@ export async function buildQuotePdf(q: Quote, company: CompanySettings | null): 
   }
 
   let by = ty + boxH + 3;
-  if (q.amountPaid > 0) {
-    for (const [label, value] of [['PAGADO', q.amountPaid], ['PENDIENTE', q.balance]] as [string, number][]) {
-      text(label, R + 0.6, by, { size: 8 });
-      text(money(value), E - 1.4, by, { size: 8, bold: true, align: 'right' });
-      by += STEP;
-    }
+  for (const [label, value] of q.after) {
+    text(label, R + 0.6, by, { size: 8 });
+    text(money(value), E - 1.4, by, { size: 8, bold: true, align: 'right' });
+    by += STEP;
   }
   by += 3;
   // Cuentas: el tramo desde "Banco:" en negrita, centrado
@@ -526,9 +455,94 @@ export async function buildQuotePdf(q: Quote, company: CompanySettings | null): 
     if (b) text(b, x + wa, by, { bold: true });
     by += STEP;
   }
+
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p);
+    if (q.stamp) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(64);
+      doc.setTextColor(220, 38, 38);
+      doc.setGState(doc.GState({ opacity: 0.25 }));
+      doc.text(q.stamp, 62, 160, { angle: 30 });
+      doc.setGState(doc.GState({ opacity: 1 }));
+    }
+    if (q.footer) text(q.footer, (L + E) / 2, H - 9, { size: 7.5, color: STEEL, align: 'center', maxWidth: 150 });
+    if (pages > 1) text(`Página ${p} de ${pages}`, E, H - 5, { size: 7.5, color: STEEL, align: 'right' });
+  }
   return doc;
+}
+
+export function buildQuotePdf(q: Quote, company: CompanySettings | null) {
+  return commercialPdf(
+    {
+      title: 'COTIZACIÓN',
+      box: [['Cotización N°', q.quoteNumber], ['Fecha', dmy(q.issueDate)]],
+      fiscal: ['NCF: N/A', `Fecha de vencimiento: ${dmy(q.validUntil)}`],
+      client: [q.clientName, q.clientRnc, q.clientAddress],
+      items: q.items,
+      subtotal: q.subtotal,
+      discountPct: `${q.discountPct}%`,
+      discount: q.discount,
+      itbisPct: `${Math.round(q.itbisRate * 10000) / 100}%`,
+      itbis: q.itbis,
+      total: q.total,
+      ficha: q.ficha,
+      notes: q.notes,
+      after: q.amountPaid > 0 ? [['PAGADO', q.amountPaid], ['PENDIENTE', q.balance]] : [],
+      showBanks: true,
+    },
+    company,
+  );
 }
 
 export async function generateQuotePdf(q: Quote, company: CompanySettings | null) {
   (await buildQuotePdf(q, company)).save(`Cotizacion_${q.quoteNumber}_${safeFileName(q.clientName, 30)}.pdf`);
+}
+
+const INVOICE_TITLE: Record<NcfType, string> = {
+  B01: 'FACTURA DE CRÉDITO FISCAL',
+  B02: 'FACTURA DE CONSUMO',
+  B14: 'FACTURA RÉGIMEN ESPECIAL',
+  B15: 'FACTURA GUBERNAMENTAL',
+};
+
+/** `ncfExpires`: vencimiento de la secuencia NCF; `ficha`: ficha(s) de los equipos facturados. */
+export function buildInvoicePdf(inv: Invoice, client: Client | undefined, company: CompanySettings | null, extra: { ncfExpires?: string; ficha?: string } = {}) {
+  // El descuento se guarda como renglón negativo: aquí va en su fila, como en la cotización
+  const lines = inv.items.filter((i) => i.unitPrice >= 0);
+  const discounts = inv.items.filter((i) => i.unitPrice < 0);
+  const discount = round2(-discounts.reduce((s, i) => s + i.quantity * i.unitPrice, 0));
+  const taxable = inv.items.reduce((s, i) => s + (i.taxable ? i.quantity * i.unitPrice : 0), 0);
+  const voided = inv.status === 'Anulada';
+  return commercialPdf(
+    {
+      title: INVOICE_TITLE[inv.ncfType],
+      box: [['Fecha', dmy(inv.issueDate)], ['Vence', dmy(inv.dueDate)]],
+      fiscal: [
+        `NCF: ${inv.ncf}`,
+        ...(extra.ncfExpires && inv.ncfType !== 'B02' ? [`NCF válido hasta: ${dmy(extra.ncfExpires)}`] : []),
+        `Condición: ${inv.creditDays === 0 ? 'Contado' : `Crédito a ${inv.creditDays} días`}`,
+      ],
+      client: [inv.clientName, inv.clientRnc, client?.address ?? '', client?.phone ?? ''],
+      items: lines.map((i) => ({ code: '', description: i.taxable ? i.description : `${i.description} (exento)`, quantity: i.quantity, unitPrice: i.unitPrice })),
+      subtotal: round2(inv.subtotal + discount),
+      discountPct: /([\d.]+%)/.exec(discounts[0]?.description ?? '')?.[1] ?? '0%',
+      discount,
+      itbisPct: taxable > 0 ? `${Math.round((inv.itbis / taxable) * 100)}%` : '',
+      itbis: inv.itbis,
+      total: inv.total,
+      ficha: extra.ficha ?? '',
+      notes: inv.notes.split('\n').filter((l) => !extra.ficha || l !== `Ficha: ${extra.ficha}`).join('\n'),
+      after: voided ? [] : [['PAGADO', inv.amountPaid], ['PENDIENTE', inv.balance]],
+      showBanks: !voided && inv.balance > 0.009,
+      footer: company?.reportFooter,
+      stamp: voided ? 'ANULADA' : undefined,
+    },
+    company,
+  );
+}
+
+export async function generateInvoicePdf(...args: Parameters<typeof buildInvoicePdf>) {
+  (await buildInvoicePdf(...args)).save(`Factura_${args[0].ncf}.pdf`);
 }
