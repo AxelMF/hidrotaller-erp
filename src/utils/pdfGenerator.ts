@@ -1,5 +1,6 @@
 import type { jsPDF as JsPDFType } from 'jspdf';
-import type { Client, CompanySettings, Equipment, Invoice, WorkOrder } from '../types';
+import type { Client, CompanySettings, Equipment, Invoice, Quote, WorkOrder } from '../types';
+import { BRAND } from '../config/brand';
 import { NCF_LABELS } from '../types';
 import { fmtDate, money, num, safeFileName } from './format';
 import { imageSize, urlToDataUrl } from './image';
@@ -36,7 +37,7 @@ async function header(doc: JsPDFType, company: CompanySettings | null, title: st
   doc.rect(0, 34, W, 1.6, 'F');
 
   let x = 12;
-  const logo = company?.logoDataUrl || (company?.logoUrl ? await urlToDataUrl(company.logoUrl) : null);
+  const logo = company?.logoDataUrl || (await urlToDataUrl(company?.logoUrl || BRAND.logo));
   if (logo) {
     try {
       const { w, h } = await imageSize(logo);
@@ -54,7 +55,7 @@ async function header(doc: JsPDFType, company: CompanySettings | null, title: st
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(company?.name || 'Servicios Hidráulicos y Mecánica', x, 13, { maxWidth: W - x - 70 });
+  doc.text(company?.name || BRAND.name, x, 13, { maxWidth: W - x - 70 });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   const info = [company?.rnc ? `RNC: ${company.rnc}` : '', company?.address || '', [company?.phone, company?.email].filter(Boolean).join(' · ')].filter(Boolean);
@@ -377,4 +378,157 @@ export async function generateInvoicePdf(inv: Invoice, client: Client | undefine
 
   footer(doc, company);
   doc.save(`Factura_${inv.ncf}.pdf`);
+}
+
+// ─────────────────────────── Cotización (formato H&M) ───────────────────────────
+const Q_BLUE: [number, number, number] = [33, 92, 152];
+const Q_TITLE: [number, number, number] = [0, 32, 96];
+const Q_LIGHT: [number, number, number] = [218, 233, 248];
+const Q_GRAY: [number, number, number] = [231, 231, 231];
+const BLACK: [number, number, number] = [0, 0, 0];
+
+const dmy = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
+
+export async function buildQuotePdf(q: Quote, company: CompanySettings | null): Promise<JsPDFType> {
+  const { jsPDF, autoTable } = await libs();
+  const doc = new jsPDF({ unit: 'mm', format: 'letter' });
+  const H = doc.internal.pageSize.getHeight();
+  // columnas del modelo: margen, descripción, cuadro derecho, borde
+  const L = 18;
+  const D = 35.5;
+  const R = 136;
+  const E = 196.5;
+  const STEP = 3.9;
+  const text = (s: string, x: number, y: number, o: { bold?: boolean; size?: number; color?: [number, number, number]; align?: 'left' | 'right' | 'center'; maxWidth?: number } = {}) => {
+    doc.setFont('helvetica', o.bold ? 'bold' : 'normal');
+    doc.setFontSize(o.size ?? 8.5);
+    doc.setTextColor(...(o.color ?? BLACK));
+    const lines = doc.splitTextToSize(s, o.maxWidth ?? 200) as string[];
+    doc.text(lines, x, y, { align: o.align ?? 'left' });
+    return lines.length;
+  };
+  const bar = (x: number, y: number, w: number, h: number, c: [number, number, number]) => {
+    doc.setFillColor(...c);
+    doc.rect(x, y, w, h, 'F');
+  };
+
+  const logo = company?.logoDataUrl || (await urlToDataUrl(company?.logoUrl || BRAND.logo));
+  if (logo) {
+    try {
+      const { w, h } = await imageSize(logo);
+      const scale = Math.min(32 / w, 26 / h);
+      doc.addImage(logo, imgFormat(logo), L, 14, w * scale, h * scale);
+    } catch {
+      /* logo inválido: se omite */
+    }
+  }
+  text('COTIZACIÓN', 63, 33, { bold: true, size: 26, color: Q_TITLE });
+
+  // Empresa
+  let y = 49;
+  for (const line of [company?.name || BRAND.name, company?.rnc && `RNC: ${company.rnc}`, company?.address && `Dirección: ${company.address}`, company?.phone && `Teléfono: ${company.phone}`, company?.email]) {
+    if (line) y += STEP * text(line, D, y, { maxWidth: 90 });
+  }
+  y += STEP;
+  text('NCF: N/A', D, y, { bold: true });
+  text(`Fecha de vencimiento: ${dmy(q.validUntil)}`, D, y + STEP);
+  const leftEnd = y + STEP;
+
+  // Número, fecha y cliente
+  bar(R, 45.8, 18, STEP * 2, Q_BLUE);
+  text('Cotización N°', R + 0.6, 48.7, { color: [255, 255, 255], size: 7.8 });
+  text('Fecha', R + 0.6, 48.7 + STEP, { color: [255, 255, 255], size: 7.8 });
+  text(q.quoteNumber, 175, 48.7, { align: 'right' });
+  text(dmy(q.issueDate), 175, 48.7 + STEP, { align: 'right' });
+  bar(R, 57.6, E - R, STEP, Q_BLUE);
+  text('DATOS DEL CLIENTE', R + 0.6, 60.4, { bold: true, color: [255, 255, 255], size: 8 });
+  let ry = 64.6;
+  ry += STEP * text(q.clientName, R + 0.6, ry, { bold: true, maxWidth: E - R - 1 });
+  if (q.clientRnc) ry += STEP * text(q.clientRnc, R + 0.6, ry);
+  if (q.clientAddress) ry += STEP * text(q.clientAddress, R + 0.6, ry, { maxWidth: E - R - 1 });
+
+  // Renglones
+  autoTable(doc, {
+    startY: Math.max(leftEnd, ry) + 5,
+    head: [['CÓDIGO', 'DESCRIPCIÓN', 'CANT.', 'PRECIO', 'IMPORTE']],
+    body: q.items.map((i) => [i.code, i.description, num(i.quantity), money(i.unitPrice), money(i.quantity * i.unitPrice)]),
+    theme: 'plain',
+    margin: { left: L, right: 215.9 - E, top: 18, bottom: 18 },
+    rowPageBreak: 'avoid',
+    styles: { fontSize: 8.5, textColor: BLACK, cellPadding: { top: 0.7, bottom: 0.7, left: 0.6, right: 1.4 } },
+    headStyles: { fillColor: Q_BLUE, textColor: 255, fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 17.5 }, 2: { cellWidth: 17, halign: 'right' }, 3: { cellWidth: 24, halign: 'right' }, 4: { cellWidth: 25, halign: 'right' } },
+    didParseCell: (d: { section: string; column: { index: number }; cell: { styles: Record<string, unknown> } }) => {
+      if (d.section === 'head' && d.column.index >= 2) d.cell.styles.halign = 'right';
+    },
+  });
+
+  // Totales, ficha y nota (posición fija del modelo; si no cabe, otra página)
+  const banks = (company?.bankAccounts ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+  const pct = `${Math.round(q.itbisRate * 10000) / 100}%`;
+  const rows: [string, string, string, boolean][] = [
+    ['SUB TOTAL', '', money(q.subtotal), false],
+    ['DESC', `${q.discountPct}%`, money(q.discount), false],
+    ['SUB TOTAL', '', money(q.subtotal - q.discount), true],
+    ['ITBIS', pct, money(q.itbis), true],
+  ];
+  const noteLines = doc.splitTextToSize(q.notes, R - D - 3) as string[];
+  const boxH = Math.max(STEP * 6, STEP * 3 + noteLines.length * 3.6 + 2);
+  const needed = boxH + (q.amountPaid > 0 ? STEP * 2 : 0) + 6 + banks.length * STEP;
+  let ty = Math.max(162, lastY(doc) + 6);
+  if (ty + needed > H - 10) {
+    if (lastY(doc) + 6 + needed <= H - 10) ty = H - 10 - needed;
+    else {
+      doc.addPage();
+      ty = 20;
+    }
+  }
+  bar(L, ty, E - L, boxH, Q_GRAY);
+  bar(R, ty, 39, boxH, Q_LIGHT);
+  rows.forEach(([label, mid, value, bold], i) => {
+    const by = ty + 2.9 + i * STEP;
+    text(label, R + 0.6, by, { size: 8 });
+    if (mid) text(mid, 174, by, { size: 8, align: 'right' });
+    text(value, E - 1.4, by, { size: 8, bold, align: 'right' });
+  });
+  bar(R, ty + boxH - STEP, E - R, STEP, Q_BLUE);
+  text('TOTAL', R + 0.6, ty + boxH - 1.1, { bold: true, size: 8, color: [255, 255, 255] });
+  text(money(q.total), E - 1.4, ty + boxH - 1.1, { bold: true, size: 8, color: [255, 255, 255], align: 'right' });
+  text('Ficha:', D - 6, ty + 2.9 + STEP, { bold: true, align: 'right' });
+  text(q.ficha, D, ty + 2.9 + STEP, { maxWidth: R - D - 3 });
+  text('Nota:', D - 6, ty + 2.9 + STEP * 2, { bold: true, align: 'right' });
+  if (q.notes) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(noteLines, D, ty + 2.9 + STEP * 2);
+  }
+
+  let by = ty + boxH + 3;
+  if (q.amountPaid > 0) {
+    for (const [label, value] of [['PAGADO', q.amountPaid], ['PENDIENTE', q.balance]] as [string, number][]) {
+      text(label, R + 0.6, by, { size: 8 });
+      text(money(value), E - 1.4, by, { size: 8, bold: true, align: 'right' });
+      by += STEP;
+    }
+  }
+  by += 3;
+  // Cuentas: el tramo desde "Banco:" en negrita, centrado
+  for (const line of banks) {
+    const at = line.search(/banco\s*:/i);
+    const a = at < 0 ? line : line.slice(0, at);
+    const b = at < 0 ? '' : line.slice(at);
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    const wa = doc.getTextWidth(a);
+    doc.setFont('helvetica', 'bold');
+    const x = (L + E - wa - doc.getTextWidth(b)) / 2;
+    text(a, x, by);
+    if (b) text(b, x + wa, by, { bold: true });
+    by += STEP;
+  }
+  return doc;
+}
+
+export async function generateQuotePdf(q: Quote, company: CompanySettings | null) {
+  (await buildQuotePdf(q, company)).save(`Cotizacion_${q.quoteNumber}_${safeFileName(q.clientName, 30)}.pdf`);
 }

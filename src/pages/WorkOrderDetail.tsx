@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, FileDown, Pencil, Receipt, Trash2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, FileDown, FileText, Pencil, Receipt, Trash2 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage, useToast } from '../context/ToastContext';
@@ -17,7 +17,7 @@ export default function WorkOrderDetailPage() {
   const nav = useNavigate();
   const toast = useToast();
   const { profile } = useAuth();
-  const { workOrders, clientById, equipmentById, invoices, settings, backend } = useData();
+  const { workOrders, clientById, equipmentById, invoices, quotes, settings, backend } = useData();
   const [pdfBusy, setPdfBusy] = useState(false);
   const [viewer, setViewer] = useState<Photo | null>(null);
   const wo = workOrders.find((w) => w.id === id);
@@ -54,7 +54,7 @@ export default function WorkOrderDetailPage() {
   async function remove() {
     if (!wo || !confirm(`¿Eliminar la orden ${wo.orderNumber}? El stock de repuestos se devolverá al inventario.`)) return;
     try {
-      await deleteWorkOrder(backend, wo);
+      await deleteWorkOrder(backend, wo, quotes);
       toast('Orden eliminada');
       nav('/ordenes');
     } catch (e) {
@@ -86,6 +86,11 @@ export default function WorkOrderDetailPage() {
               <button className="btn-success" onClick={complete}>
                 <CheckCircle2 className="h-4 w-4" /> Completar
               </button>
+            )}
+            {can(profile?.role, 'editQuote') && !wo.invoiceId && (
+              <Link className="btn-secondary" to={`/cotizaciones/nueva?clientId=${wo.clientId}&wo=${wo.id}`}>
+                <FileText className="h-4 w-4" /> Cotizar
+              </Link>
             )}
             {can(profile?.role, 'createInvoice') && !wo.invoiceId && (
               <Link className="btn-dark" to={`/facturas/nueva?clientId=${wo.clientId}&wo=${wo.id}`}>

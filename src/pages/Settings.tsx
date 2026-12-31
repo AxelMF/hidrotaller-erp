@@ -21,6 +21,7 @@ const DEFAULT: CompanySettings = {
   logoUrl: '',
   itbisRate: 0.18,
   reportFooter: '',
+  bankAccounts: '',
 };
 
 const NEW_USER = { displayName: '', email: '', password: '', role: 'operations' as Role };
@@ -65,9 +66,7 @@ export default function SettingsPage() {
 
   async function seed() {
     const what = 'Se BORRARÁN y reemplazarán: clientes, equipos, órdenes, facturas, secuencias NCF, inventario y configuración.';
-    if (mode === 'demo') {
-      if (!confirm(`¿Cargar / resetear los datos de prueba en este navegador (Modo Demo)?\n\n${what}`)) return;
-    } else if (prompt(`ATENCIÓN: base de datos REAL, compartida por todos los usuarios.\n\n${what}\n\nNo se puede deshacer. Escriba BORRAR para continuar:`) !== 'BORRAR') return;
+    if (mode !== 'demo' || !confirm(`¿Cargar / resetear los datos de prueba en este navegador (Modo Demo)?\n\n${what}`)) return;
     setBusy(true);
     try {
       await loadSeedData(backend, null);
@@ -108,7 +107,7 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Configuración" subtitle="Datos de la empresa, logo, usuarios y datos de prueba" icon={SettingsIcon} />
+      <PageHeader title="Configuración" subtitle="Datos de la empresa, logo y usuarios" icon={SettingsIcon} />
 
       <Card title="Empresa (aparece en informes y facturas)">
         <div className="grid gap-4 md:grid-cols-3">
@@ -134,6 +133,7 @@ export default function SettingsPage() {
           <Field label="Tasa ITBIS" hint="0.18 = 18%"><input className="input" type="number" step="0.01" value={s.itbisRate} onChange={(e) => setS({ ...s, itbisRate: Number(e.target.value) || 0 })} /></Field>
           <Field label="Dirección" className="md:col-span-2"><input className="input" value={s.address} onChange={(e) => setS({ ...s, address: e.target.value })} /></Field>
           <Field label="Pie de página de informes (garantía, condiciones)" className="md:col-span-3"><input className="input" value={s.reportFooter} onChange={(e) => setS({ ...s, reportFooter: e.target.value })} /></Field>
+          <Field label="Cuentas bancarias (al pie de las cotizaciones)" hint="Una cuenta por línea. Lo que sigue a “Banco:” sale en negrita." className="md:col-span-3"><textarea className="input min-h-[110px]" value={s.bankAccounts ?? ''} onChange={(e) => setS({ ...s, bankAccounts: e.target.value })} placeholder="Titular RNC o cédula Banco: … Cuenta de ahorros No. …" /></Field>
         </div>
         {can(role, 'editCompany') && (
           <div className="mt-4 flex justify-end">
@@ -161,6 +161,7 @@ export default function SettingsPage() {
                         <select className="input min-h-[36px] py-1" value={u.role} onChange={(e) => changeRole(u.id, e.target.value as Role)}>
                           <option value="pending">Sin acceso</option>
                           {Object.entries(ROLE_LABELS).map(([r, l]) => <option key={r} value={r}>{l}</option>)}
+                          <option value="demo">Ventas (solo demo)</option>
                         </select>
                       </td>
                     </tr>
@@ -177,6 +178,7 @@ export default function SettingsPage() {
               <Field label="Rol">
                 <select className="input" value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value as Role })}>
                   {Object.entries(ROLE_LABELS).map(([r, l]) => <option key={r} value={r}>{l}</option>)}
+                          <option value="demo">Ventas (solo demo)</option>
                 </select>
               </Field>
               <div className="flex justify-end md:col-span-4"><button className="btn-primary" disabled={busy}>Crear usuario</button></div>
@@ -185,15 +187,15 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      {(can(role, 'seedData') || mode === 'demo') && (
+      {mode === 'demo' && (
         <Card title={<span className="flex items-center gap-2"><Database className="h-4 w-4" /> Datos de prueba</span>}>
           <p className="text-sm text-slate-600">
-            Motor de datos actual: <Badge color={mode === 'supabase' ? 'green' : 'yellow'}>{mode === 'supabase' ? 'Supabase (base de datos real)' : 'Modo Demo (localStorage)'}</Badge>
+            Motor de datos actual: <Badge color="yellow">Modo Demo (localStorage)</Badge>
             {!isSupabaseConfigured && <span className="ml-2 text-xs">Supabase no configurado: defina VITE_SUPABASE_* para conectar.</span>}
           </p>
           <p className="mt-2 text-sm text-slate-600">Reemplaza todos los datos por ejemplos: clientes dominicanos, camiones Altec/Terex/Socage, montacargas, facturas B01/B02/B14/B15 y alertas de 250 h / 500 h.</p>
           <button className="btn-dark mt-3" onClick={seed} disabled={busy}>
-            <Database className="h-4 w-4" /> Cargar / Resetear datos de prueba {mode === 'supabase' ? 'en Supabase' : ''}
+            <Database className="h-4 w-4" /> Cargar / Resetear datos de prueba
           </button>
         </Card>
       )}

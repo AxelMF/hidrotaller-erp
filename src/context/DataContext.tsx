@@ -9,6 +9,7 @@ import type {
   InventoryItem,
   Invoice,
   NcfSequence,
+  Quote,
   UserProfile,
   WorkOrder,
 } from '../types';
@@ -20,6 +21,7 @@ export interface AppData {
   equipment: Equipment[];
   workOrders: WorkOrder[];
   ncfSequences: NcfSequence[];
+  quotes: Quote[];
   invoices: Invoice[];
   inventory: InventoryItem[];
   settings: CompanySettings | null;
@@ -38,7 +40,7 @@ interface DataState extends AppData {
 
 const DataCtx = createContext<DataState | null>(null);
 
-const LIVE: CollectionName[] = ['users', 'clients', 'equipment', 'workOrders', 'ncfSequences', 'invoices', 'inventory', 'settings'];
+const LIVE: CollectionName[] = ['users', 'clients', 'equipment', 'workOrders', 'ncfSequences', 'quotes', 'invoices', 'inventory', 'settings'];
 
 const EMPTY: AppData = {
   users: [],
@@ -46,6 +48,7 @@ const EMPTY: AppData = {
   equipment: [],
   workOrders: [],
   ncfSequences: [],
+  quotes: [],
   invoices: [],
   inventory: [],
   settings: null,

@@ -9,12 +9,15 @@ import type {
   MaintenanceRule,
   NcfSequence,
   PartUsed,
+  Quote,
+  QuoteItem,
   ReadingEntry,
   WorkOrder,
 } from '../types';
 import type { SeedPayload } from '../services/backend';
 import { addDays } from '../utils/format';
 import { computeTotals, formatNcf, storedStatus } from '../utils/invoice';
+import { quoteTotals } from '../utils/quote';
 
 /**
  * Datos de prueba realistas (República Dominicana).
@@ -29,14 +32,15 @@ export function buildSeed(today: string): SeedPayload {
   const settings: CompanySettings[] = [
     {
       id: 'company',
-      name: 'HidroTaller Servicios Hidráulicos & Mecánica SRL',
+      name: 'H&M Soluciones Hidraulicas (Demo)',
       rnc: '1-32-45678-9',
       address: 'Av. Charles de Gaulle #45, Santo Domingo Este, República Dominicana',
       phone: '(809) 555-0142',
-      email: 'servicios@hidrotaller.do',
+      email: 'demo@example.com',
       logoDataUrl: '',
       logoUrl: '',
       itbisRate: 0.18,
+      bankAccounts: 'Empresa Demo RNC: 1-32-45678-9 Banco: Ejemplo Cuenta de ahorros No. 0000000001',
       reportFooter: 'Garantía de 30 días en mano de obra. Repuestos según garantía del fabricante.',
     },
   ];
@@ -316,7 +320,24 @@ export function buildSeed(today: string): SeedPayload {
     notes: 'Venta de mostrador', createdAt: `${d(-20)}T11:00:00.000Z`, createdBy: 'Operaciones',
   });
 
-  const counters: Counter[] = [{ id: 'workOrders', value: workOrders.length }];
+  // ───────── Cotizaciones ─────────
+  const qItem = (code: string, description: string, quantity: number, unitPrice: number): QuoteItem => ({ code, description, quantity, unitPrice, taxable: true, inventoryId: null, workOrderId: null });
+  const mkQuote = (n: number, client: Client, ficha: string, day: number, items: QuoteItem[], discountPct: number, paid: boolean): Quote => {
+    const t = quoteTotals(items, discountPct, 0.18);
+    return {
+      id: `quo-${n}`, quoteNumber: String(n).padStart(5, '0'), clientId: client.id, clientName: client.name, clientRnc: client.rncOrCedula, clientAddress: client.address,
+      equipmentId: null, ficha, issueDate: d(day), validUntil: d(day + 30), workOrderIds: [], items, discountPct, itbisRate: 0.18, ...t,
+      amountPaid: paid ? t.total : 0, balance: paid ? 0 : t.total,
+      payments: paid ? [{ id: `pay-quo-${n}`, date: d(day + 2), amount: t.total, method: 'Transferencia', reference: 'TRF-55021', by: 'Operaciones' }] : [],
+      status: paid ? 'Aprobada' : 'Pendiente', invoiceId: null, notes: '', createdAt: ts(day), updatedAt: ts(day), createdBy: 'Operaciones',
+    };
+  };
+  const quotes: Quote[] = [
+    mkQuote(1, clients[0], 'ER-14', -6, [qItem('', 'Traslado del técnico', 1, 7000), qItem('SERV-02', 'Reconstrucción del sistema eléctrico', 1, 7000), qItem('', 'Servicios de reparación', 1, 9000)], 0, true),
+    mkQuote(2, clients[1], 'GC-03', -2, [qItem('', 'Cambio de sellos del cilindro de pluma', 1, 18500), qItem('', 'Manguera hidráulica R2 1/2" (pie)', 12, 380)], 5, false),
+  ];
 
-  return { settings, clients, equipment, inventory, workOrders, ncfSequences, invoices, counters };
+  const counters: Counter[] = [{ id: 'workOrders', value: workOrders.length }, { id: 'quotes', value: quotes.length }];
+
+  return { settings, clients, equipment, inventory, workOrders, ncfSequences, quotes, invoices, counters };
 }

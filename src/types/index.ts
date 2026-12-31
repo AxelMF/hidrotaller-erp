@@ -140,6 +140,43 @@ export interface InvoiceItem {
   workOrderId: string | null;
 }
 
+export interface QuoteItem extends InvoiceItem {
+  code: string;
+}
+
+export type QuoteStatus = 'Pendiente' | 'Aprobada' | 'Rechazada' | 'Facturada';
+
+export interface Quote {
+  id: string;
+  quoteNumber: string;
+  clientId: string;
+  clientName: string;
+  clientRnc: string;
+  clientAddress: string;
+  equipmentId: string | null;
+  ficha: string;
+  issueDate: string;
+  validUntil: string;
+  workOrderIds: string[];
+  items: QuoteItem[];
+  discountPct: number;
+  itbisRate: number;
+  /** suma de renglones, antes del descuento */
+  subtotal: number;
+  discount: number;
+  itbis: number;
+  total: number;
+  amountPaid: number;
+  balance: number;
+  payments: Payment[];
+  status: QuoteStatus;
+  invoiceId: string | null;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
 export type PaymentMethod = 'Efectivo' | 'Transferencia' | 'Cheque' | 'Tarjeta';
 
 export interface Payment {
@@ -174,6 +211,8 @@ export interface Invoice {
   status: InvoiceStatus;
   payments: Payment[];
   notes: string;
+  /** cotización de la que proviene */
+  quoteId?: string | null;
   createdAt: string;
   createdBy: string;
 }
@@ -203,6 +242,8 @@ export interface CompanySettings {
   logoUrl: string;
   itbisRate: number;
   reportFooter: string;
+  /** una cuenta por línea; aparecen al pie de las cotizaciones */
+  bankAccounts?: string;
 }
 
 export interface Counter {
@@ -216,6 +257,7 @@ export interface Collections {
   equipment: Equipment;
   workOrders: WorkOrder;
   ncfSequences: NcfSequence;
+  quotes: Quote;
   invoices: Invoice;
   inventory: InventoryItem;
   settings: CompanySettings;
@@ -232,6 +274,7 @@ export const COLLECTIONS: CollectionName[] = [
   'equipment',
   'workOrders',
   'ncfSequences',
+  'quotes',
   'invoices',
   'inventory',
   'settings',

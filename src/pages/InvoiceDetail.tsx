@@ -4,13 +4,14 @@ import { ArrowLeft, Ban, FileDown, HandCoins, MessageCircle, Trash2 } from 'luci
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage, useToast } from '../context/ToastContext';
-import { Card, EmptyState, Field, InfoRow, Modal, NumberInput, PageHeader } from '../components/ui';
+import { Card, EmptyState, InfoRow, PageHeader } from '../components/ui';
+import { PaymentModal } from '../components/PaymentModal';
 import { InvoiceStatusBadge } from '../components/StatusBadges';
 import { can } from '../config/permissions';
 import { deletePayment, registerPayment, voidInvoice } from '../services/operations';
-import { NCF_LABELS, type PaymentMethod } from '../types';
+import { NCF_LABELS } from '../types';
 import { daysOverdue, invoiceStatus } from '../utils/invoice';
-import { fmtDate, money, num, todayISO } from '../utils/format';
+import { fmtDate, money, num } from '../utils/format';
 import { generateInvoicePdf } from '../utils/pdfGenerator';
 import { buildReminderMessage, waLink } from '../utils/whatsapp';
 
@@ -19,13 +20,8 @@ export default function InvoiceDetailPage() {
   const nav = useNavigate();
   const toast = useToast();
   const { profile } = useAuth();
-  const { invoices, clientById, workOrders, settings, backend, by } = useData();
+  const { invoices, quotes, clientById, workOrders, settings, backend, by } = useData();
   const [payOpen, setPayOpen] = useState(false);
-  const [amount, setAmount] = useState<number | null>(null);
-  const [method, setMethod] = useState<PaymentMethod>('Transferencia');
-  const [reference, setReference] = useState('');
-  const [date, setDate] = useState(todayISO());
-  const [busy, setBusy] = useState(false);
 
   const inv = invoices.find((i) => i.id === id);
   if (!inv) return <EmptyState title="Factura no encontrada"><Link className="btn-secondary" to="/facturas">Volver</Link></EmptyState>;
@@ -33,26 +29,7 @@ export default function InvoiceDetailPage() {
   const st = invoiceStatus(inv);
   const orders = workOrders.filter((w) => inv.workOrderIds.includes(w.id));
 
-  function openPay() {
-    setAmount(inv!.balance);
-    setReference('');
-    setDate(todayISO());
-    setPayOpen(true);
-  }
-
-  async function pay() {
-    if (!inv) return;
-    setBusy(true);
-    try {
-      await registerPayment(backend, inv.id, { amount: amount ?? 0, method, reference, date }, by);
-      toast('Pago registrado');
-      setPayOpen(false);
-    } catch (e) {
-      toast(errorMessage(e), 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
+  const quote = quotes.find((q) => q.id === inv.quoteId);
 
   async function removePayment(pid: string) {
     if (!inv || !confirm('¿Eliminar este pago?')) return;
@@ -100,7 +77,7 @@ export default function InvoiceDetailPage() {
               </a>
             )}
             {can(profile?.role, 'registerPayment') && inv.balance > 0 && st !== 'Anulada' && (
-              <button className="btn-dark" onClick={openPay}>
+              <button className="btn-dark" onClick={() => setPayOpen(true)}>
                 <HandCoins className="h-4 w-4" /> Registrar pago
               </button>
             )}
@@ -116,6 +93,7 @@ export default function InvoiceDetailPage() {
           <InfoRow label="Vencimiento">{fmtDate(inv.dueDate)}</InfoRow>
           <InfoRow label="Condición">{inv.creditDays === 0 ? 'Contado' : `${inv.creditDays} días`}</InfoRow>
           <InfoRow label="Emitida por">{inv.createdBy}</InfoRow>
+          {quote && <InfoRow label="Cotización"><Link className="font-mono underline" to={`/cotizaciones/${quote.id}`}>{quote.quoteNumber}</Link></InfoRow>}
           {orders.length > 0 && (
             <InfoRow label="Órdenes">
               {orders.map((o) => (
@@ -188,42 +166,7 @@ export default function InvoiceDetailPage() {
         </button>
       )}
 
-      <Modal
-        open={payOpen}
-        onClose={() => setPayOpen(false)}
-        title="Registrar pago / abono"
-        size="sm"
-        footer={
-          <>
-            <button className="btn-secondary" onClick={() => setPayOpen(false)}>Cancelar</button>
-            <button className="btn-primary" onClick={pay} disabled={busy}>{busy ? 'Guardando…' : 'Registrar'}</button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="rounded-xl bg-slate-50 p-3 text-sm">Saldo pendiente: <b>{money(inv.balance)}</b></div>
-          <Field label="Monto (RD$)">
-            <NumberInput value={amount} onChange={setAmount} min={0} />
-          </Field>
-          <div className="flex gap-2">
-            <button type="button" className="chip border-slate-300" onClick={() => setAmount(inv.balance)}>Total</button>
-            <button type="button" className="chip border-slate-300" onClick={() => setAmount(Math.round(inv.balance * 50) / 100)}>50%</button>
-          </div>
-          <Field label="Método">
-            <div className="grid grid-cols-2 gap-2">
-              {(['Transferencia', 'Efectivo', 'Cheque', 'Tarjeta'] as PaymentMethod[]).map((m) => (
-                <button key={m} type="button" onClick={() => setMethod(m)} className={`chip justify-center ${method === m ? 'border-navy-900 bg-navy-900 text-white' : 'border-slate-300 bg-white'}`}>{m}</button>
-              ))}
-            </div>
-          </Field>
-          <Field label="Referencia / N.º de cheque o transferencia">
-            <input className="input" value={reference} onChange={(e) => setReference(e.target.value)} />
-          </Field>
-          <Field label="Fecha del pago">
-            <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
-          </Field>
-        </div>
-      </Modal>
+      <PaymentModal open={payOpen} onClose={() => setPayOpen(false)} balance={inv.balance} onPay={(p) => registerPayment(backend, inv.id, p, by)} />
     </div>
   );
 }

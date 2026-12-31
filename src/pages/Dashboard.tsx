@@ -29,7 +29,7 @@ import { loadSeedData } from '../services/operations';
 
 export default function Dashboard() {
   const { invoices, equipment, workOrders, inventory, ncfSequences, clientById, clients, backend, settings } = useData();
-  const { profile } = useAuth();
+  const { profile, mode } = useAuth();
   const role = profile?.role;
   const nav = useNavigate();
   const toast = useToast();
@@ -79,10 +79,10 @@ export default function Dashboard() {
             <Database className="h-8 w-8 text-brand-600" />
             <div>
               <div className="font-bold text-navy-900">La base de datos está vacía</div>
-              <div className="text-sm text-slate-600">Cargue datos de prueba para explorar todo el flujo, o empiece registrando sus clientes.</div>
+              <div className="text-sm text-slate-600">Para empezar: complete los datos de la empresa en Configuración, registre sus secuencias NCF y luego sus clientes.</div>
             </div>
           </div>
-          {can(role, 'seedData') && (
+          {mode === 'demo' && (
             <button className="btn-primary" onClick={seed} disabled={seeding}>
               {seeding ? 'Cargando…' : 'Cargar datos de prueba'}
             </button>

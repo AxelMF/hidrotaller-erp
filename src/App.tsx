@@ -15,6 +15,9 @@ import MaintenancePage from './pages/Maintenance';
 import WorkOrdersPage from './pages/WorkOrders';
 import WorkOrderFormPage from './pages/WorkOrderForm';
 import WorkOrderDetailPage from './pages/WorkOrderDetail';
+import QuotesPage from './pages/Quotes';
+import QuoteFormPage from './pages/QuoteForm';
+import QuoteDetailPage from './pages/QuoteDetail';
 import InvoicesPage from './pages/Invoices';
 import InvoiceFormPage from './pages/InvoiceForm';
 import InvoiceDetailPage from './pages/InvoiceDetail';
@@ -59,6 +62,10 @@ export default function App() {
         <Route path="ordenes/nueva" element={<Guard module="workOrders"><WorkOrderFormPage /></Guard>} />
         <Route path="ordenes/:id" element={<Guard module="workOrders"><WorkOrderDetailPage /></Guard>} />
         <Route path="ordenes/:id/editar" element={<Guard module="workOrders"><WorkOrderFormPage /></Guard>} />
+        <Route path="cotizaciones" element={<Guard module="quotes"><QuotesPage /></Guard>} />
+        <Route path="cotizaciones/nueva" element={<Guard module="quotes"><QuoteFormPage /></Guard>} />
+        <Route path="cotizaciones/:id" element={<Guard module="quotes"><QuoteDetailPage /></Guard>} />
+        <Route path="cotizaciones/:id/editar" element={<Guard module="quotes"><QuoteFormPage /></Guard>} />
         <Route path="facturas" element={<Guard module="invoices"><InvoicesPage /></Guard>} />
         <Route path="facturas/nueva" element={<Guard module="invoices"><InvoiceFormPage /></Guard>} />
         <Route path="facturas/:id" element={<Guard module="invoices"><InvoiceDetailPage /></Guard>} />

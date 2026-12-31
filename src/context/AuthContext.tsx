@@ -15,7 +15,8 @@ interface AuthState {
   loading: boolean;
   cloudAvailable: boolean;
   loginDemo: (role: Role) => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
+  /** `sales`: acceso demo de Ventas; solo admite usuarios con rol `demo` */
+  login: (email: string, password: string, sales?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   /** solo modo demo: cambiar de rol para probar permisos */
   switchDemoRole: (role: Role) => void;
@@ -40,8 +41,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [backend, setBackend] = useState<Backend | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const loginDemo = useCallback(async (role: Role) => {
+    if (demoBackend.isEmpty()) await loadSeedData(demoBackend, null);
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ mode: 'demo', role }));
+    setMode('demo');
+    setProfile(demoProfile(role));
+    setBackend(demoBackend);
+  }, []);
+
   /** Carga el perfil (rol) del usuario autenticado y abre la app. */
-  const enter = useCallback(async (userId: string) => {
+  const enter = useCallback(async (userId: string, sales = false) => {
     const [{ getSupabase, toError }, { supabaseBackend }] = await Promise.all([import('../services/supabase'), import('../services/supabaseBackend')]);
     const { data, error } = await getSupabase().from('profiles').select('*').eq('id', userId).maybeSingle();
     if (error) throw toError(error);
@@ -49,10 +58,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await getSupabase().auth.signOut({ scope: 'local' });
       throw new Error('Su usuario aún no tiene acceso. Pida al administrador que le asigne un rol.');
     }
+    if (sales && data.role !== 'demo') {
+      await getSupabase().auth.signOut({ scope: 'local' });
+      throw new Error('Este acceso es solo para la demo de Ventas. Use el inicio de sesión normal.');
+    }
+    if (data.role === 'demo') {
+      // Ventas: el servidor ya validó las credenciales; se trabaja solo con datos de ejemplo locales
+      await loginDemo('admin');
+      await getSupabase().auth.signOut({ scope: 'local' });
+      return;
+    }
     setProfile({ id: data.id, email: data.email, displayName: data.display_name, role: data.role as Role, createdAt: data.created_at });
     setMode('supabase');
     setBackend(supabaseBackend);
-  }, []);
+  }, [loginDemo]);
 
   // Restaurar sesión demo o sesión de Supabase
   useEffect(() => {
@@ -101,25 +120,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [enter]);
 
-  const loginDemo = useCallback(async (role: Role) => {
-    if (demoBackend.isEmpty()) await loadSeedData(demoBackend, null);
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ mode: 'demo', role }));
-    setMode('demo');
-    setProfile(demoProfile(role));
-    setBackend(demoBackend);
-  }, []);
-
   const switchDemoRole = useCallback((role: Role) => {
     localStorage.setItem(SESSION_KEY, JSON.stringify({ mode: 'demo', role }));
     setProfile(demoProfile(role));
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, sales = false) => {
       const { getSupabase, toError } = await import('../services/supabase');
       const { data, error } = await getSupabase().auth.signInWithPassword({ email, password });
       if (error) throw error.code === 'invalid_credentials' ? new Error('Correo o contraseña incorrectos.') : toError(error);
-      await enter(data.user.id);
+      await enter(data.user.id, sales);
     },
     [enter],
   );

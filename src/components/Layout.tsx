@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Droplets, LogOut, Menu, X, FlaskConical } from 'lucide-react';
+import { LogOut, Menu, X, FlaskConical } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { NAV } from '../config/navigation';
 import { canAccess } from '../config/permissions';
+import { BRAND } from '../config/brand';
 import { ROLE_LABELS, type Role } from '../types';
 import { Spinner } from './ui';
 
@@ -12,16 +13,10 @@ function Brand({ compact = false }: { compact?: boolean }) {
   const { settings } = useData();
   return (
     <div className="flex items-center gap-3">
-      {settings?.logoDataUrl || settings?.logoUrl ? (
-        <img src={settings.logoDataUrl || settings.logoUrl} alt="Logo" className="h-10 w-10 rounded-lg bg-white object-contain p-0.5" />
-      ) : (
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-500 text-navy-900">
-          <Droplets className="h-6 w-6" />
-        </div>
-      )}
+      <img src={settings?.logoDataUrl || settings?.logoUrl || BRAND.logo} alt="Logo" className="h-11 w-11 shrink-0 rounded-lg bg-white object-contain p-0.5" />
       {!compact && (
         <div className="min-w-0 leading-tight">
-          <div className="truncate text-sm font-extrabold text-white">{settings?.name?.split(' ').slice(0, 2).join(' ') || 'HidroTaller'}</div>
+          <div className="text-sm font-extrabold text-white">{settings?.name || BRAND.name}</div>
           <div className="text-[11px] font-medium uppercase tracking-wider text-brand-400">ERP Hidráulica & Mecánica</div>
         </div>
       )}

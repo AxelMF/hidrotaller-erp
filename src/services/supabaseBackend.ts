@@ -1,5 +1,5 @@
 import type { CollectionName, DocOf, NewDoc, Photo } from '../types';
-import { clean, type AtomicTx, type Backend, type SeedPayload } from './backend';
+import { clean, type AtomicTx, type Backend } from './backend';
 import { getSupabase, toError } from './supabase';
 
 type Row = Record<string, unknown>;
@@ -10,6 +10,7 @@ const TABLES: Record<CollectionName, string> = {
   equipment: 'equipment',
   workOrders: 'work_orders',
   ncfSequences: 'ncf_sequences',
+  quotes: 'quotes',
   invoices: 'invoices',
   inventory: 'inventory',
   settings: 'settings',
@@ -207,12 +208,8 @@ class SupabaseBackend implements Backend {
     if (error) console.warn('No se pudo borrar el archivo', path, error);
   }
 
-  async replaceCollections(payload: SeedPayload) {
-    const cols = Object.keys(payload) as CollectionName[];
-    const p_data = Object.fromEntries(cols.map((c) => [TABLES[c], (payload[c] ?? []).map((d) => toRow(c, d))]));
-    const { error } = await getSupabase().rpc('replace_all', { p_data });
-    if (error) throw toError(error);
-    await this.refresh(cols);
+  async replaceCollections(): Promise<void> {
+    throw new Error('Los datos de ejemplo solo existen en el Modo Demo.');
   }
 }
 

@@ -9,18 +9,10 @@ import { SearchSelect } from '../components/SearchSelect';
 import { WorkOrderStatusBadge } from '../components/StatusBadges';
 import { can } from '../config/permissions';
 import { createInvoice } from '../services/operations';
-import { NCF_LABELS, type InvoiceItem, type NcfType, type WorkOrder } from '../types';
+import { NCF_LABELS, type InvoiceItem, type NcfType } from '../types';
 import { addDays, fmtDate, money, num, todayISO } from '../utils/format';
+import { itemsFromWorkOrder } from '../utils/quote';
 import { computeTotals, pickSequence, sequenceStatus } from '../utils/invoice';
-
-function itemsFromWorkOrder(w: WorkOrder): InvoiceItem[] {
-  return [
-    ...w.partsUsed.map((p) => ({ description: `${p.name} (${p.sku})`, quantity: p.quantity, unitPrice: p.unitPrice, taxable: true, inventoryId: p.inventoryId, workOrderId: w.id })),
-    ...(w.laborCost > 0
-      ? [{ description: `Mano de obra ${w.orderNumber}: ${w.workDescription.slice(0, 80)}`, quantity: 1, unitPrice: w.laborCost, taxable: true, inventoryId: null, workOrderId: w.id }]
-      : []),
-  ];
-}
 
 export default function InvoiceFormPage() {
   const [params] = useSearchParams();

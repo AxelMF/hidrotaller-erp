@@ -6,6 +6,7 @@ export type Module =
   | 'equipment'
   | 'maintenance'
   | 'workOrders'
+  | 'quotes'
   | 'invoices'
   | 'receivables'
   | 'ncf'
@@ -15,13 +16,14 @@ export type Module =
 
 /** Módulos visibles por rol */
 export const ACCESS: Record<Role, Module[]> = {
-  admin: ['dashboard', 'clients', 'equipment', 'maintenance', 'workOrders', 'invoices', 'receivables', 'ncf', 'inventory', 'reports', 'settings'],
-  operations: ['dashboard', 'clients', 'equipment', 'maintenance', 'workOrders', 'invoices', 'receivables', 'inventory', 'reports'],
-  accounting: ['dashboard', 'clients', 'invoices', 'receivables', 'ncf', 'reports', 'settings'],
+  admin: ['dashboard', 'clients', 'equipment', 'maintenance', 'workOrders', 'quotes', 'invoices', 'receivables', 'ncf', 'inventory', 'reports', 'settings'],
+  operations: ['dashboard', 'clients', 'equipment', 'maintenance', 'workOrders', 'quotes', 'invoices', 'receivables', 'inventory', 'reports'],
+  accounting: ['dashboard', 'clients', 'quotes', 'invoices', 'receivables', 'ncf', 'reports', 'settings'],
 };
 
 /** Acciones específicas */
 export type Action =
+  | 'editQuote'
   | 'createInvoice'
   | 'voidInvoice'
   | 'registerPayment'
@@ -31,12 +33,11 @@ export type Action =
   | 'editInventory'
   | 'editNcf'
   | 'manageUsers'
-  | 'seedData'
   | 'editCompany';
 
 const ACTIONS: Record<Role, Action[]> = {
-  admin: ['createInvoice', 'voidInvoice', 'registerPayment', 'editClient', 'editEquipment', 'editWorkOrder', 'editInventory', 'editNcf', 'manageUsers', 'seedData', 'editCompany'],
-  operations: ['createInvoice', 'registerPayment', 'editClient', 'editEquipment', 'editWorkOrder', 'editInventory'],
+  admin: ['editQuote', 'createInvoice', 'voidInvoice', 'registerPayment', 'editClient', 'editEquipment', 'editWorkOrder', 'editInventory', 'editNcf', 'manageUsers', 'editCompany'],
+  operations: ['editQuote', 'createInvoice', 'registerPayment', 'editClient', 'editEquipment', 'editWorkOrder', 'editInventory'],
   accounting: ['createInvoice', 'voidInvoice', 'registerPayment', 'editClient', 'editNcf', 'editCompany'],
 };
 

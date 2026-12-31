@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, FileSpreadsheet, Mail, MessageCircle, Pencil, Plus, Trash2, Truck } from 'lucide-react';
+import { ArrowLeft, FileSpreadsheet, FileText, Mail, MessageCircle, Pencil, Plus, Trash2, Truck } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage, useToast } from '../context/ToastContext';
@@ -24,7 +24,7 @@ export default function ClientDetailPage() {
   const toast = useToast();
   const { profile } = useAuth();
   const role = profile?.role;
-  const { clientById, equipment, workOrders, invoices, settings, backend } = useData();
+  const { clientById, equipment, workOrders, invoices, quotes, settings, backend } = useData();
   const [editOpen, setEditOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
   const client = id ? clientById.get(id) : undefined;
@@ -40,7 +40,7 @@ export default function ClientDetailPage() {
   async function remove() {
     if (!client || !confirm(`¿Eliminar el cliente ${client.name}?`)) return;
     try {
-      await deleteClient(backend, client.id, { equipment: eqs.length, invoices: invs.length, workOrders: orders.length });
+      await deleteClient(backend, client.id, { equipment: eqs.length, invoices: invs.length, workOrders: orders.length, quotes: quotes.filter((q) => q.clientId === client.id).length });
       toast('Cliente eliminado');
       nav('/clientes');
     } catch (e) {
@@ -71,6 +71,11 @@ export default function ClientDetailPage() {
             <button className="btn-secondary" onClick={() => exportAccountStatement(client, invoices)}>
               <FileSpreadsheet className="h-4 w-4" /> Estado de cuenta
             </button>
+            {can(role, 'editQuote') && (
+              <Link className="btn-secondary" to={`/cotizaciones/nueva?clientId=${client.id}`}>
+                <FileText className="h-4 w-4" /> Cotizar
+              </Link>
+            )}
             {can(role, 'editClient') && (
               <button className="btn-secondary" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-4 w-4" /> Editar

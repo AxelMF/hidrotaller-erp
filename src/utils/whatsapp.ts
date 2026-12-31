@@ -1,4 +1,5 @@
-import type { Client, CompanySettings, Equipment, Invoice } from '../types';
+import type { Client, CompanySettings, Equipment, Invoice, Quote } from '../types';
+import { BRAND } from '../config/brand';
 import { daysOverdue, invoiceStatus, isOpen } from './invoice';
 import { fmtDate, money, num, round2 } from './format';
 
@@ -44,6 +45,17 @@ export function buildReminderMessage(client: Client, invoices: Invoice[], compan
     .filter((l, idx, arr) => !(l === '' && arr[idx - 1] === ''))
     .join('\n')
     .trim();
+}
+
+export function buildQuoteMessage(client: Client, q: Quote, company: CompanySettings | null): string {
+  return [
+    `Saludos ${client.contactName || client.name}, le escribimos de ${company?.name || BRAND.name}.`,
+    '',
+    `Le compartimos la cotización *N.º ${q.quoteNumber}* por *${money(q.total)}* (ITBIS incluido), válida hasta el ${fmtDate(q.validUntil)}:`,
+    ...q.items.map((i) => `• ${i.description}`),
+    '',
+    'Quedamos atentos a su aprobación.',
+  ].join('\n');
 }
 
 export function buildReadingRequestMessage(client: Client, eq: Equipment, company: CompanySettings | null): string {

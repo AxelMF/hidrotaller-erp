@@ -54,6 +54,11 @@ La clave publicable puede estar en el navegador: los permisos los aplica la base
 Los demás usuarios se crean en la app: **Configuración → Usuarios y roles**. Quien se registre por otra vía queda
 como `pending` y no ve ningún dato hasta que un administrador le asigne rol.
 
+### Demo para Ventas
+En el login, el botón pequeño **Demo Ventas** pide credenciales de un usuario con rol **Ventas (solo demo)**, que se
+crea en Configuración → Usuarios y roles. Ese usuario trabaja con datos de ejemplo guardados en su navegador y la base
+de datos no le permite ver ni cambiar nada real.
+
 ### Crear otro proyecto desde cero
 Ejecute el SQL de `supabase/migrations/` en el SQL Editor y despliegue la función `create-user`.
 

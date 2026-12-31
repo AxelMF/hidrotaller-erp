@@ -10,6 +10,7 @@ import type {
   PartUsed,
   Payment,
   Photo,
+  Quote,
   ReadingEntry,
   ReadingSource,
   UserProfile,
@@ -19,6 +20,7 @@ import type { Backend } from './backend';
 import { stripId } from './backend';
 import { addDays, nowISO, round2, todayISO, uid } from '../utils/format';
 import { computeTotals, formatNcf, sequenceStatus, storedStatus } from '../utils/invoice';
+import { quoteInvoiceItems, quoteTotals } from '../utils/quote';
 import { buildSeed } from '../data/seed';
 
 /**
@@ -35,9 +37,9 @@ export async function saveClient(b: Backend, data: Omit<Client, 'id' | 'createdA
   return id;
 }
 
-export async function deleteClient(b: Backend, id: string, related: { equipment: number; invoices: number; workOrders: number }) {
-  if (related.invoices || related.workOrders) {
-    throw new Error('El cliente tiene facturas u órdenes registradas; no se puede eliminar.');
+export async function deleteClient(b: Backend, id: string, related: { equipment: number; invoices: number; workOrders: number; quotes: number }) {
+  if (related.invoices || related.workOrders || related.quotes) {
+    throw new Error('El cliente tiene facturas, cotizaciones u órdenes registradas; no se puede eliminar.');
   }
   if (related.equipment) throw new Error('Elimine o reasigne primero los equipos del cliente.');
   await b.remove('clients', id);
@@ -186,8 +188,10 @@ export async function setWorkOrderStatus(b: Backend, id: string, status: WorkOrd
   await b.update('workOrders', id, { status, updatedAt: nowISO() });
 }
 
-export async function deleteWorkOrder(b: Backend, wo: WorkOrder) {
+export async function deleteWorkOrder(b: Backend, wo: WorkOrder, quotes: Quote[]) {
   if (wo.invoiceId) throw new Error('La orden ya fue facturada. Anule la factura primero.');
+  const quote = quotes.find((q) => q.status !== 'Rechazada' && q.workOrderIds.includes(wo.id));
+  if (quote) throw new Error(`La orden está en la cotización ${quote.quoteNumber}. Quítela de la cotización primero.`);
   await b.atomic(async (tx) => {
     const qty = qtyByItem(wo.partsUsed);
     const items: InventoryItem[] = [];
@@ -199,6 +203,83 @@ export async function deleteWorkOrder(b: Backend, wo: WorkOrder) {
     tx.remove('workOrders', wo.id);
   });
   for (const p of wo.photos) await b.deleteFile(p.path);
+}
+
+// ───────────── Cotizaciones ─────────────
+export type QuoteInput = Pick<Quote, 'clientId' | 'equipmentId' | 'ficha' | 'issueDate' | 'validUntil' | 'workOrderIds' | 'items' | 'discountPct' | 'itbisRate' | 'notes'>;
+
+export async function saveQuote(b: Backend, input: QuoteInput, by: string, existingId?: string): Promise<string> {
+  if (!input.items.length) throw new Error('La cotización no tiene renglones.');
+  const id = existingId || b.newId('quotes');
+  await b.atomic(async (tx) => {
+    const existing = existingId ? await tx.get('quotes', existingId) : null;
+    if (existingId && !existing) throw new Error('Cotización no encontrada');
+    if (existing?.invoiceId) throw new Error('La cotización ya fue facturada y no se puede modificar');
+    const counter = existing ? null : await tx.get('counters', 'quotes');
+    const client = await tx.get('clients', input.clientId);
+    if (!client) throw new Error('Cliente no encontrado');
+
+    const totals = quoteTotals(input.items, input.discountPct, input.itbisRate);
+    const amountPaid = existing?.amountPaid ?? 0;
+    if (amountPaid > totals.total + 0.009) throw new Error('El nuevo total es menor que lo ya pagado por el cliente');
+    let quoteNumber = existing?.quoteNumber ?? '';
+    if (!existing) {
+      const next = (counter?.value ?? 0) + 1;
+      tx.set('counters', 'quotes', { value: next });
+      quoteNumber = String(next).padStart(5, '0');
+    }
+    tx.set('quotes', id, {
+      ...input,
+      ...totals,
+      quoteNumber,
+      clientName: client.name,
+      clientRnc: client.rncOrCedula,
+      clientAddress: client.address,
+      amountPaid,
+      balance: round2(totals.total - amountPaid),
+      payments: existing?.payments ?? [],
+      status: existing?.status ?? 'Pendiente',
+      invoiceId: null,
+      createdAt: existing?.createdAt ?? nowISO(),
+      createdBy: existing?.createdBy ?? by,
+      updatedAt: nowISO(),
+    });
+  });
+  return id;
+}
+
+export async function setQuoteStatus(b: Backend, id: string, status: 'Pendiente' | 'Aprobada' | 'Rechazada') {
+  await b.atomic(async (tx) => {
+    const q = await tx.get('quotes', id);
+    if (!q) throw new Error('Cotización no encontrada');
+    if (q.invoiceId) throw new Error('La cotización ya fue facturada');
+    if (status === 'Rechazada' && q.amountPaid > 0) throw new Error('La cotización tiene pagos. Elimínelos antes de rechazarla.');
+    tx.update('quotes', id, { status, updatedAt: nowISO() });
+  });
+}
+
+/** Agrega (`add`) o quita (`removeId`) un pago mientras la cotización no se ha facturado. */
+export async function changeQuotePayment(b: Backend, id: string, change: { add: Omit<Payment, 'id' | 'by'> } | { removeId: string }, by: string) {
+  await b.atomic(async (tx) => {
+    const q = await tx.get('quotes', id);
+    if (!q) throw new Error('Cotización no encontrada');
+    if (q.invoiceId) throw new Error('La cotización ya fue facturada: registre el pago en la factura');
+    if (q.status === 'Rechazada') throw new Error('La cotización está rechazada');
+    let payments = q.payments;
+    if ('add' in change) {
+      if (!(change.add.amount > 0)) throw new Error('El monto debe ser mayor que cero');
+      if (change.add.amount > q.balance + 0.009) throw new Error('El pago excede el saldo pendiente');
+      payments = [...payments, { ...change.add, id: uid('pay'), by }];
+    } else payments = payments.filter((p) => p.id !== change.removeId);
+    const amountPaid = round2(payments.reduce((s, p) => s + p.amount, 0));
+    tx.update('quotes', id, { payments, amountPaid, balance: round2(q.total - amountPaid), status: amountPaid > 0 ? 'Aprobada' : q.status, updatedAt: nowISO() });
+  });
+}
+
+export async function deleteQuote(b: Backend, q: Quote) {
+  if (q.invoiceId) throw new Error('La cotización ya fue facturada; no se puede eliminar.');
+  if (q.amountPaid > 0) throw new Error('La cotización tiene pagos registrados; no se puede eliminar.');
+  await b.remove('quotes', q.id);
 }
 
 // ───────────── Facturación ─────────────
@@ -214,10 +295,19 @@ export interface InvoiceInput {
   itbisRate: number;
 }
 
-export async function createInvoice(b: Backend, input: InvoiceInput, by: string): Promise<string> {
-  if (!input.items.length) throw new Error('La factura no tiene renglones.');
+export async function createInvoice(b: Backend, data: InvoiceInput, by: string, quoteId: string | null = null): Promise<string> {
   const id = b.newId('invoices');
   await b.atomic(async (tx) => {
+    const quote = quoteId ? await tx.get('quotes', quoteId) : null;
+    if (quoteId && !quote) throw new Error('Cotización no encontrada');
+    if (quote?.invoiceId) throw new Error('La cotización ya fue facturada');
+    if (quote?.status === 'Rechazada') throw new Error('La cotización está rechazada');
+    // Desde cotización: renglones, ITBIS y pagos salen de la cotización guardada
+    const input: InvoiceInput = quote
+      ? { ...data, clientId: quote.clientId, workOrderIds: quote.workOrderIds, items: quoteInvoiceItems(quote.items, quote.discountPct), itbisRate: quote.itbisRate }
+      : data;
+    if (!input.items.length) throw new Error('La factura no tiene renglones.');
+
     const seq = await tx.get('ncfSequences', input.sequenceId);
     if (!seq) throw new Error('Secuencia NCF no encontrada');
     if (!seq.active) throw new Error('La secuencia NCF seleccionada no está activa');
@@ -244,7 +334,9 @@ export async function createInvoice(b: Backend, input: InvoiceInput, by: string)
     const invItems: InventoryItem[] = [];
     for (const itemId of manualQty.keys()) {
       const it = await tx.get('inventory', itemId);
-      if (it) invItems.push(it);
+      if (!it) continue;
+      if (quote && (manualQty.get(itemId) ?? 0) > it.stock) throw new Error(`Stock insuficiente de ${it.name} (disponible ${it.stock}). Ajuste el inventario antes de facturar.`);
+      invItems.push(it);
     }
 
     // ── escrituras ──
@@ -255,6 +347,9 @@ export async function createInvoice(b: Backend, input: InvoiceInput, by: string)
 
     const totals = computeTotals(input.items, input.itbisRate);
     const dueDate = addDays(input.issueDate, input.creditDays);
+    const amountPaid = quote?.amountPaid ?? 0;
+    const balance = round2(totals.total - amountPaid);
+    if (quote) tx.update('quotes', quote.id, { status: 'Facturada', invoiceId: id, updatedAt: nowISO() });
     const invoice: Omit<Invoice, 'id'> = {
       ncf: formatNcf(seq.prefix, nextNumber),
       ncfType: input.ncfType,
@@ -268,11 +363,12 @@ export async function createInvoice(b: Backend, input: InvoiceInput, by: string)
       workOrderIds: input.workOrderIds,
       items: input.items,
       ...totals,
-      amountPaid: 0,
-      balance: totals.total,
-      status: storedStatus(totals.total, 0, dueDate),
-      payments: [],
+      amountPaid,
+      balance,
+      status: storedStatus(balance, amountPaid, dueDate),
+      payments: quote?.payments ?? [],
       notes: input.notes,
+      quoteId,
       createdAt: nowISO(),
       createdBy: by,
     };
@@ -312,6 +408,7 @@ export async function voidInvoice(b: Backend, invoiceId: string, reason: string)
     const inv = await tx.get('invoices', invoiceId);
     if (!inv) throw new Error('Factura no encontrada');
     if (inv.amountPaid > 0) throw new Error('La factura tiene pagos registrados. Elimine los pagos antes de anular.');
+    const quote = inv.quoteId ? await tx.get('quotes', inv.quoteId) : null;
     const orders: WorkOrder[] = [];
     for (const woId of inv.workOrderIds) {
       const wo = await tx.get('workOrders', woId);
@@ -327,6 +424,8 @@ export async function voidInvoice(b: Backend, invoiceId: string, reason: string)
     for (const wo of orders) tx.update('workOrders', wo.id, { status: 'Completado', invoiceId: null, updatedAt: nowISO() });
     for (const it of invItems) tx.update('inventory', it.id, { stock: round2(it.stock + (manualQty.get(it.id) ?? 0)) });
     tx.update('invoices', invoiceId, { status: 'Anulada', balance: 0, notes: `${inv.notes ? inv.notes + '\n' : ''}ANULADA: ${reason}` });
+    // después de anular: la cotización queda libre para facturarse de nuevo
+    if (quote?.invoiceId === invoiceId) tx.update('quotes', quote.id, { status: 'Aprobada', invoiceId: null, updatedAt: nowISO() });
   });
 }
 
